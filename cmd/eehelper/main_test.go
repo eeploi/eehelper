@@ -109,6 +109,20 @@ func TestBinary(t *testing.T) {
 			t.Errorf("%q: exit %d, stdout %q; want exit %d, stdout from %q", c.args, code, stdout.String(), c.code, c.stdout)
 		}
 	}
+
+	// A reader that went away: a write error and exit 1, not death by SIGPIPE.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	cmd := exec.Command(bin, "version")
+	cmd.Stdout = w
+	err = cmd.Run()
+	w.Close()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != exitFailed {
+		t.Errorf("version into a closed pipe: %v, want exit %d", err, exitFailed)
+	}
 }
 
 func TestOneLineCutsWholeCharacters(t *testing.T) {

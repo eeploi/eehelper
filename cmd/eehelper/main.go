@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -32,6 +34,10 @@ func main() {
 			fmt.Fprintf(os.Stderr, "eehelper: %s\n", oneLine(err.Error()))
 			return exitFailed
 		}
+		// D-4: a closed stdout or stderr gives a write error, not a SIGPIPE that
+		// ends the program before main picks the exit code. Notify, not Ignore,
+		// so child processes still get the default SIGPIPE.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 		return run(cli.Commands, os.Args[1:], os.Stdout, os.Stderr)
 	}))
 }
