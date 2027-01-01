@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 
 	"github.com/eeploi/eehelper/internal/accounts"
 	"github.com/eeploi/eehelper/internal/program"
@@ -33,23 +32,13 @@ func Create(env Env, user, domain string) error {
 	if fi, err := os.Stat(sys.Setfacl); err != nil || !fi.Mode().IsRegular() {
 		return refusal.New("no %s: the server needs the acl package", setfacl)
 	}
-	cfg, err := trust.Open(sys.Config, sys.UID)
-	if err != nil {
-		return refuse(err)
-	}
-	defer cfg.Close()
-	list, err := sites.Open(cfg, true)
+	list, err := openList(sys, true)
 	if err != nil {
 		return refusal.New("site list: %v", err)
 	}
 	defer list.Close()
 	// D-23: /srv/sites is root's, 755, made when missing.
-	srv, err := trust.Open(sys.Srv, sys.UID)
-	if err != nil {
-		return refuse(err)
-	}
-	defer srv.Close()
-	homes, err := srv.Sub(filepath.Base(sites.HomeRoot), true)
+	homes, err := openHomes(sys, true)
 	if err != nil {
 		return refuse(err)
 	}
@@ -60,12 +49,7 @@ func Create(env Env, user, domain string) error {
 	if err != nil {
 		return refusal.New("site list: %v", err)
 	}
-	locked := true
-	defer func() {
-		if locked {
-			unlock()
-		}
-	}()
+	defer unlock()
 	all, err := list.All()
 	if err != nil {
 		return refusal.New("site list: %v", err)
@@ -109,7 +93,7 @@ func Create(env Env, user, domain string) error {
 	}
 
 	if !listed {
-		if err := list.Write(user, sites.Site{Domain: domain, Home: home}); err != nil {
+		if err := list.Write(user, sites.Site{Domain: domain}); err != nil {
 			return err
 		}
 	}
@@ -129,7 +113,6 @@ func Create(env Env, user, domain string) error {
 		return fmt.Errorf("useradd failed, site user %s not made: %w", user, err)
 	}
 	unlock()
-	locked = false
 
 	// What useradd made.
 	a, err = accounts.Load(sys.Etc, sys.UID)
@@ -143,11 +126,11 @@ func Create(env Env, user, domain string) error {
 		return err
 	}
 	// D-23: nginx's user may pass through the home, and nothing more.
-	out, err = env.Programs.Run(program.Program{
+	err = program.RunAndPrint(env.Stdout, env.Programs, program.Program{
 		Path: setfacl,
 		Args: []string{"-m", "u:" + nginxUser + ":x", home},
 	})
-	if err := printOut(env.Stdout, out, err); err != nil {
+	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(env.Stdout, "created: site user %s for %s, home %s\n", user, domain, home)
@@ -157,7 +140,7 @@ func Create(env Env, user, domain string) error {
 // closeHome gives the home mode 750, on the folder it opened: no link, and
 // in root's folder of homes, where the site user can't swap it.
 func closeHome(homes *trust.Dir, user string) error {
-	home, _, err := homes.Folder(user)
+	home, err := homes.Folder(user)
 	if err != nil {
 		return err
 	}

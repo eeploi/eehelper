@@ -97,7 +97,7 @@ func (d *Dir) Sub(name string, create bool) (*Dir, error) {
 			return nil, err
 		}
 	}
-	root, fi, err := Folder(d.root, name)
+	root, fi, err := openFolder(d.root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -108,13 +108,18 @@ func (d *Dir) Sub(name string, create bool) (*Dir, error) {
 	return &Dir{root, at, d.uid}, nil
 }
 
-// Folder opens the folder name in parent as a new os.Root, and returns what
-// it opened. The folder is no link, and it is the one name named when it was
-// checked. Its owner and mode are the caller's to check: a site user's folders
-// are opened this way too.
+// Folder opens the folder name in parent as a new os.Root. The folder is no
+// link, and it is the one name named when it was checked. Its owner and mode
+// are the caller's to check: a site user's folders are opened this way too.
 //
 // D-13: a swap between the check and the open is refused.
-func Folder(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
+func Folder(parent *os.Root, name string) (*os.Root, error) {
+	root, _, err := openFolder(parent, name)
+	return root, err
+}
+
+// openFolder is Folder, and also returns what it opened.
+func openFolder(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
 	if err := fileName(name); err != nil {
 		return nil, nil, err
 	}
@@ -146,7 +151,7 @@ func Folder(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
 
 // Folder opens the folder name in d as Folder does: no link, owner and mode
 // not checked.
-func (d *Dir) Folder(name string) (*os.Root, fs.FileInfo, error) {
+func (d *Dir) Folder(name string) (*os.Root, error) {
 	return Folder(d.root, name)
 }
 
@@ -182,18 +187,14 @@ func (d *Dir) Remove(name string) error {
 }
 
 // Lock takes an exclusive lock on the file name in d, made when missing, and
-// waits for it. The lock holds until unlock is called or the process ends.
+// waits for it. The lock holds until unlock is called, once or more, or the
+// process ends.
 func (d *Dir) Lock(name string) (unlock func(), err error) {
 	if err := fileName(name); err != nil {
 		return nil, err
 	}
 	at := filepath.Join(d.path, name)
-	// A link, a fifo or a device is refused before it is opened.
-	if fi, err := d.root.Lstat(name); err == nil {
-		if !fi.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s: not a regular file", at)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	if err := d.regularOrMissing(name); err != nil {
 		return nil, err
 	}
 	f, err := d.root.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600)
@@ -300,11 +301,7 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 	if mode&^0o755 != 0 {
 		return fmt.Errorf("%s: mode %#o: only 755 and less", at, mode)
 	}
-	if fi, err := d.root.Lstat(name); err == nil {
-		if !fi.Mode().IsRegular() {
-			return fmt.Errorf("%s: not a regular file", at)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	if err := d.regularOrMissing(name); err != nil {
 		return err
 	}
 	var suffix [8]byte
@@ -336,6 +333,22 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 		return err
 	}
 	return d.root.Rename(tmp, name)
+}
+
+// regularOrMissing refuses name in d when it is there but no regular file: a
+// link, a folder, a fifo or a device is refused before it is opened.
+func (d *Dir) regularOrMissing(name string) error {
+	fi, err := d.root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file", filepath.Join(d.path, name))
+	}
+	return nil
 }
 
 // fileName refuses anything but one plain file name.

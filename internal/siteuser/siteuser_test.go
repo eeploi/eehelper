@@ -1,7 +1,6 @@
 package siteuser
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -111,7 +110,7 @@ func (s *server) addUser(user string) int {
 func (s *server) list(user, domain string) {
 	s.t.Helper()
 	s.mkdir(s.listDir())
-	s.write(filepath.Join(s.listDir(), user), string(sites.Site{Domain: domain, Home: sites.Home(user)}.Format()))
+	s.write(filepath.Join(s.listDir(), user), string(sites.Site{Domain: domain}.Format(user)))
 }
 
 // addSite makes a whole site user: listed, with its account and its home.
@@ -125,10 +124,7 @@ func (s *server) env() Env {
 	return Env{Stdout: &s.stdout, Stderr: &s.stderr, Programs: s.runner, DeployUser: s.deploy, System: s.sys}
 }
 
-func isRefusal(err error) bool {
-	var r *refusal.Error
-	return errors.As(err, &r)
-}
+var isRefusal = refusal.Is
 
 func exists(path string) bool {
 	_, err := os.Lstat(path)

@@ -18,7 +18,7 @@ const good = "# Written by eehelper.\n\nDOMAIN=shop.example\nHOME=/srv/sites/sho
 
 func TestParse(t *testing.T) {
 	s, err := Parse("shop_example", []byte(good))
-	if err != nil || s != (Site{"shop.example", "/srv/sites/shop_example"}) {
+	if err != nil || s != (Site{"shop.example"}) {
 		t.Fatalf("got %+v, %v", s, err)
 	}
 }
@@ -49,9 +49,10 @@ func TestParseRefused(t *testing.T) {
 }
 
 func TestFormatParses(t *testing.T) {
-	s := Site{"shop.example", Home("shop_example")}
-	if got, err := Parse("shop_example", s.Format()); err != nil || got != s {
-		t.Fatalf("got %+v, %v from %q", got, err, s.Format())
+	s := Site{"shop.example"}
+	text := s.Format("shop_example")
+	if got, err := Parse("shop_example", text); err != nil || got != s || !strings.HasSuffix(string(text), "\nHOME=/srv/sites/shop_example\n") {
+		t.Fatalf("got %+v, %v from %q", got, err, text)
 	}
 }
 
@@ -100,7 +101,7 @@ func TestOpenMakesTheFolder(t *testing.T) {
 func TestWriteReadRemove(t *testing.T) {
 	c := config(t, true)
 	l := open(t, c, false)
-	s := Site{"shop.example", Home("shop_example")}
+	s := Site{"shop.example"}
 	if err := l.Write("shop_example", s); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +126,7 @@ func TestNotASiteUser(t *testing.T) {
 		if _, err := l.Read(user); err == nil {
 			t.Errorf("read %q", user)
 		}
-		if err := l.Write(user, Site{"a.example", Home(user)}); err == nil {
+		if err := l.Write(user, Site{"a.example"}); err == nil {
 			t.Errorf("wrote %q", user)
 		}
 	}

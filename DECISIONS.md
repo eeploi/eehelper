@@ -165,7 +165,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2027-01-01, PR #2; the runner in PR #3; the system's files and folders in PR #4
 - **What:** the binary has no test or dry-run switch. The checks take the effective user, the config's owner, `SUDO_USER`, the config folder, the log and the resource limits as values. A command gets the runner for its programs (D-19) the same way, and the files and folders of the system it reads, such as `/etc/passwd`. `main` passes the real ones; the config's owner is the effective user. Tests pass their own, and see what would run without running it.
 - **Why:** nothing a caller sets can switch a check off. The bash helper read its dry run from the environment (its D-12), which `main` now clears (D-2).
-- **Where:** `internal/gate/gate.go`, `cmd/eehelper/main.go`, `internal/cli/cli.go`, `internal/siteuser/siteuser.go`
+- **Where:** `internal/gate/gate.go`, `cmd/eehelper/main.go`, `internal/cmdenv/cmdenv.go`
 
 ## D-19: Programs run one way
 

@@ -5,7 +5,6 @@ package siteuser
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -13,27 +12,19 @@ import (
 
 	"github.com/eeploi/eehelper/internal/accounts"
 	"github.com/eeploi/eehelper/internal/argtype"
+	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/config"
 	"github.com/eeploi/eehelper/internal/nginx"
-	"github.com/eeploi/eehelper/internal/program"
 	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/sites"
 	"github.com/eeploi/eehelper/internal/trust"
 )
 
-// System is where the commands find the system's files and folders.
-//
-// D-18: a value. main passes Real; tests pass their own folders. The programs
-// are still told the real paths, such as /srv/sites/<user>.
-type System struct {
-	UID     int    // who owns root's folders and files: the effective user
-	Config  string // the config folder, with the site list in it
-	Etc     string // the folder with passwd and group
-	Nginx   string // the folder with nginx.conf
-	Srv     string // the folder with the homes' folder, sites
-	ProcFS  string // the folder with protected_hardlinks
-	Setfacl string // setfacl, which must be there
-}
+// Env and System are what a command works with, and where it looks.
+type (
+	Env    = cmdenv.Env
+	System = cmdenv.System
+)
 
 // The programs the commands run.
 const (
@@ -57,31 +48,23 @@ func Real(uid int) System {
 	}
 }
 
-// Env is what a command works with.
-type Env struct {
-	Stdin      io.Reader
-	Stdout     io.Writer
-	Stderr     io.Writer
-	Programs   program.Runner
-	DeployUser string
-	System     System
-}
-
 // MinUID is the lowest uid a site user may have: below it are the system's.
 const MinUID = 1000
 
 // refuse makes err a refusal.
 //
 // D-4: a check that fails before anything changed is a refusal, exit 64.
-func refuse(err error) error {
-	if err == nil {
-		return nil
+func refuse(err error) error { return refusal.Of(err) }
+
+// openHomes opens the folder of homes, /srv/sites, in the trusted /srv. With
+// create, a missing one is made.
+func openHomes(sys System, create bool) (*trust.Dir, error) {
+	srv, err := trust.Open(sys.Srv, sys.UID)
+	if err != nil {
+		return nil, err
 	}
-	var r *refusal.Error
-	if errors.As(err, &r) {
-		return err
-	}
-	return &refusal.Error{Reason: err.Error()}
+	defer srv.Close()
+	return srv.Sub(filepath.Base(sites.HomeRoot), create)
 }
 
 // checkName refuses a name no site user may have, and returns nginx's user.
@@ -161,13 +144,8 @@ func siteUser(env Env, user string) (sites.Site, error) {
 	if _, err := checkName(env, user); err != nil {
 		return sites.Site{}, refuse(err)
 	}
-	cfg, err := trust.Open(sys.Config, sys.UID)
-	if err != nil {
-		return sites.Site{}, refuse(err)
-	}
-	defer cfg.Close()
 	notListed := refusal.New("%s is not a site user: not in the site list", user)
-	list, err := sites.Open(cfg, false)
+	list, err := openList(sys, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return sites.Site{}, notListed
 	}
@@ -189,11 +167,13 @@ func siteUser(env Env, user string) (sites.Site, error) {
 	return s, refuse(err)
 }
 
-// printOut writes what a program printed, also when it failed, so the caller
-// sees why. The error is the program's, else the write's.
-func printOut(w io.Writer, out []byte, err error) error {
-	if _, werr := w.Write(out); err == nil {
-		err = werr
+// openList opens the site list in the trusted config folder. With create, a
+// missing list folder is made.
+func openList(sys System, create bool) (*sites.List, error) {
+	cfg, err := trust.Open(sys.Config, sys.UID)
+	if err != nil {
+		return nil, err
 	}
-	return err
+	defer cfg.Close()
+	return sites.Open(cfg, create)
 }

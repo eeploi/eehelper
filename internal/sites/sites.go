@@ -26,10 +26,10 @@ const (
 // Home is a site user's home.
 func Home(user string) string { return HomeRoot + "/" + user }
 
-// Site is what one list file holds.
+// Site is what one list file holds, but its HOME line: that is always the
+// user's home.
 type Site struct {
 	Domain string
-	Home   string
 }
 
 // Parse reads the list file of the site user user.
@@ -43,41 +43,40 @@ func Parse(user string, data []byte) (Site, error) {
 		return Site{}, fmt.Errorf("larger than %d bytes", MaxSize)
 	}
 	var s Site
+	seen := map[string]bool{}
 	for i, line := range strings.Split(string(data), "\n") {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		key, value, _ := strings.Cut(line, "=")
-		var field *string
 		var valid bool
 		switch key {
 		case "DOMAIN":
-			field, valid = &s.Domain, argtype.Domain.Valid(value)
+			valid, s.Domain = argtype.Domain.Valid(value), value
 		case "HOME":
-			field, valid = &s.Home, value == Home(user)
+			valid = value == Home(user)
 		default:
 			return Site{}, fmt.Errorf("line %d is not DOMAIN=<domain> or HOME=%s", i+1, Home(user))
 		}
 		if !valid {
 			return Site{}, fmt.Errorf("line %d: %s is not valid", i+1, key)
 		}
-		if *field != "" {
+		if seen[key] {
 			return Site{}, fmt.Errorf("line %d sets %s again", i+1, key)
 		}
-		*field = value
+		seen[key] = true
 	}
-	switch {
-	case s.Domain == "":
-		return Site{}, fmt.Errorf("no DOMAIN line")
-	case s.Home == "":
-		return Site{}, fmt.Errorf("no HOME line")
+	for _, key := range []string{"DOMAIN", "HOME"} {
+		if !seen[key] {
+			return Site{}, fmt.Errorf("no %s line", key)
+		}
 	}
 	return s, nil
 }
 
-// Format is the text of s's list file.
-func (s Site) Format() []byte {
-	return []byte(header + "DOMAIN=" + s.Domain + "\nHOME=" + s.Home + "\n")
+// Format is the text of the list file of user for s.
+func (s Site) Format(user string) []byte {
+	return []byte(header + "DOMAIN=" + s.Domain + "\nHOME=" + Home(user) + "\n")
 }
 
 // List is the site list's folder, held open.
@@ -108,8 +107,8 @@ func (l *List) Lock() (unlock func(), err error) {
 // Read reads the list file of user. One that isn't there gives an error
 // that is fs.ErrNotExist.
 func (l *List) Read(user string) (Site, error) {
-	if !argtype.SiteUser.Valid(user) {
-		return Site{}, fmt.Errorf("%q: not a site user's name", user)
+	if err := siteUser(user); err != nil {
+		return Site{}, err
 	}
 	data, err := l.dir.ReadFile(user, MaxSize)
 	if err != nil {
@@ -148,16 +147,24 @@ func (l *List) All() (map[string]Site, error) {
 
 // Write writes the list file of user, whole (D-15).
 func (l *List) Write(user string, s Site) error {
-	if !argtype.SiteUser.Valid(user) {
-		return fmt.Errorf("%q: not a site user's name", user)
+	if err := siteUser(user); err != nil {
+		return err
 	}
-	return l.dir.WriteFile(user, s.Format(), 0o644)
+	return l.dir.WriteFile(user, s.Format(user), 0o644)
 }
 
 // Remove removes the list file of user.
 func (l *List) Remove(user string) error {
+	if err := siteUser(user); err != nil {
+		return err
+	}
+	return l.dir.Remove(user)
+}
+
+// siteUser refuses a name that isn't a site user's: no list file has one.
+func siteUser(user string) error {
 	if !argtype.SiteUser.Valid(user) {
 		return fmt.Errorf("%q: not a site user's name", user)
 	}
-	return l.dir.Remove(user)
+	return nil
 }

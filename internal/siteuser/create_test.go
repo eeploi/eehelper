@@ -275,7 +275,7 @@ func TestCreateWaitsForTheLock(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	// The other writer lists the domain for its own user.
-	if err := list.Write("shop_other", sites.Site{Domain: "shop.example", Home: sites.Home("shop_other")}); err != nil {
+	if err := list.Write("shop_other", sites.Site{Domain: "shop.example"}); err != nil {
 		t.Fatal(err)
 	}
 	unlock()

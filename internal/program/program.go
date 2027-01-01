@@ -48,6 +48,17 @@ type Runner interface {
 	Run(p Program) ([]byte, error)
 }
 
+// RunAndPrint runs p through r and writes what it printed to w, also when it
+// failed, so the caller sees why. The error is the program's, else the
+// write's.
+func RunAndPrint(w io.Writer, r Runner, p Program) error {
+	out, err := r.Run(p)
+	if _, werr := w.Write(out); err == nil {
+		err = werr
+	}
+	return err
+}
+
 // The defaults for Exec.
 const (
 	Timeout   = time.Minute

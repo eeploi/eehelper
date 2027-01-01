@@ -93,17 +93,12 @@ func (a Accounts) Group(name string) (GroupEntry, bool) {
 // twice is refused: which line counts would be the system's guess.
 func ParsePasswd(data []byte) ([]User, error) {
 	var users []User
-	seen := map[string]bool{}
 	err := lines(data, 7, func(no int, f []string) error {
 		uid, err1 := id(f[2])
 		gid, err2 := id(f[3])
 		if err := errors.Join(err1, err2); err != nil {
 			return fmt.Errorf("line %d: %w", no, err)
 		}
-		if seen[f[0]] {
-			return fmt.Errorf("line %d: user %s again", no, f[0])
-		}
-		seen[f[0]] = true
 		users = append(users, User{Name: f[0], UID: uid, GID: gid, Home: f[5]})
 		return nil
 	})
@@ -115,16 +110,11 @@ func ParsePasswd(data []byte) ([]User, error) {
 // D-22: strict, as ParsePasswd. Each member is a name with no space.
 func ParseGroup(data []byte) ([]GroupEntry, error) {
 	var groups []GroupEntry
-	seen := map[string]bool{}
 	err := lines(data, 4, func(no int, f []string) error {
 		gid, err := id(f[2])
 		if err != nil {
 			return fmt.Errorf("line %d: %w", no, err)
 		}
-		if seen[f[0]] {
-			return fmt.Errorf("line %d: group %s again", no, f[0])
-		}
-		seen[f[0]] = true
 		var members []string
 		if f[3] != "" {
 			members = strings.Split(f[3], ",")
@@ -144,11 +134,12 @@ func ParseGroup(data []byte) ([]GroupEntry, error) {
 
 // lines calls each with the fields of every line that isn't empty or a
 // comment. A line with leading space, no name or another number of fields is
-// refused.
+// refused, and so is a name twice.
 func lines(data []byte, fields int, each func(no int, f []string) error) error {
 	if len(data) > MaxSize {
 		return fmt.Errorf("larger than %d bytes", MaxSize)
 	}
+	seen := map[string]bool{}
 	for i, line := range strings.Split(string(data), "\n") {
 		if line == "" || line[0] == '#' {
 			continue
@@ -157,6 +148,10 @@ func lines(data []byte, fields int, each func(no int, f []string) error) error {
 		if len(f) != fields || f[0] == "" || strings.TrimLeft(f[0], " \t\r\v\f") != f[0] {
 			return fmt.Errorf("line %d is not %d fields with a name", i+1, fields)
 		}
+		if seen[f[0]] {
+			return fmt.Errorf("line %d: %s again", i+1, f[0])
+		}
+		seen[f[0]] = true
 		if err := each(i+1, f); err != nil {
 			return err
 		}

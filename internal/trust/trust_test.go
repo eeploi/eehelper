@@ -366,22 +366,22 @@ func TestFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := open(t, dir)
-	home, fi, err := d.Folder("home")
-	if err != nil || !fi.IsDir() {
-		t.Fatalf("got %v, %v", fi, err)
+	home, err := d.Folder("home")
+	if err != nil {
+		t.Fatal(err)
 	}
 	// A folder in it, through the Root it gave.
 	if err := os.Mkdir(filepath.Join(dir, "home", "site"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	site, _, err := Folder(home, "site")
+	site, err := Folder(home, "site")
 	if err != nil {
 		t.Fatal(err)
 	}
 	site.Close()
 	home.Close()
 	for _, name := range []string{"link", "f", "none", "..", "home/site", ""} {
-		if r, _, err := d.Folder(name); err == nil {
+		if r, err := d.Folder(name); err == nil {
 			r.Close()
 			t.Errorf("opened %q", name)
 		}

@@ -1,12 +1,10 @@
 package siteuser
 
 import (
-	"path/filepath"
 	"time"
 
 	"github.com/eeploi/eehelper/internal/program"
 	"github.com/eeploi/eehelper/internal/refusal"
-	"github.com/eeploi/eehelper/internal/sites"
 	"github.com/eeploi/eehelper/internal/trust"
 )
 
@@ -39,12 +37,7 @@ func ReleasesOwn(env Env, user string) error {
 	if string(on) != "1\n" {
 		return refusal.New("fs.protected_hardlinks is off, refusing")
 	}
-	srv, err := trust.Open(sys.Srv, sys.UID)
-	if err != nil {
-		return refuse(err)
-	}
-	defer srv.Close()
-	homes, err := srv.Sub(filepath.Base(sites.HomeRoot), false)
+	homes, err := openHomes(sys, false)
 	if err != nil {
 		return refuse(err)
 	}
@@ -52,17 +45,17 @@ func ReleasesOwn(env Env, user string) error {
 	// D-25: the site user owns its home and all in it, and could swap a
 	// folder for a link. Each folder is opened as it was checked, and find
 	// starts in the one held open, whatever its path names by then.
-	home, _, err := homes.Folder(user)
+	home, err := homes.Folder(user)
 	if err != nil {
 		return refusal.New("no home folder: %v", err)
 	}
 	defer home.Close()
-	site, _, err := trust.Folder(home, s.Domain)
+	site, err := trust.Folder(home, s.Domain)
 	if err != nil {
 		return refusal.New("no site folder: %v", err)
 	}
 	defer site.Close()
-	releases, _, err := trust.Folder(site, "releases")
+	releases, err := trust.Folder(site, "releases")
 	if err != nil {
 		return refusal.New("no releases folder: %v", err)
 	}
@@ -72,7 +65,7 @@ func ReleasesOwn(env Env, user string) error {
 		return refuse(err)
 	}
 	defer dir.Close()
-	out, err := env.Programs.Run(program.Program{
+	return program.RunAndPrint(env.Stdout, env.Programs, program.Program{
 		Path: find,
 		Args: []string{"releases", "-depth",
 			"(", "-user", "root", "-o", "-user", env.DeployUser, ")",
@@ -81,5 +74,4 @@ func ReleasesOwn(env Env, user string) error {
 		Dir:     dir,
 		Timeout: ReleasesOwnTimeout,
 	})
-	return printOut(env.Stdout, out, err)
 }

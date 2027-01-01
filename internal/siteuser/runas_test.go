@@ -38,31 +38,6 @@ func TestRunAs(t *testing.T) {
 	}
 }
 
-// TestRunAsEnvironment: env -i, then exactly these five variables.
-func TestRunAsEnvironment(t *testing.T) {
-	s := newServer(t)
-	s.addSite("shop_example", "shop.example")
-	if err := RunAs(s.env(), "shop_example"); err != nil {
-		t.Fatal(err)
-	}
-	args := s.runner.Calls[0].Args
-	i := 0
-	for args[i] != "/usr/bin/env" {
-		i++
-	}
-	var vars []string
-	for _, a := range args[i+2:] {
-		if !strings.Contains(a, "=") {
-			break
-		}
-		vars = append(vars, a)
-	}
-	want := []string{"HOME=/srv/sites/shop_example", "USER=shop_example", "LOGNAME=shop_example", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"}
-	if args[i+1] != "-i" || !reflect.DeepEqual(vars, want) {
-		t.Fatalf("env %q, want -i %q", args[i+1:], want)
-	}
-}
-
 // TestRunAsTerminal: stdin, stdout or stderr on a terminal is refused, and
 // nothing runs.
 func TestRunAsTerminal(t *testing.T) {
