@@ -113,7 +113,7 @@ func checkName(env Env, user string) (nginxUser string, err error) {
 //
 // D-22: uid 1000 or higher, home /srv/sites/<user>, its own group as its
 // group, and in no other group: none lists it, and none shares its group id.
-// No other user has its uid, or its group as primary group.
+// No other user has its uid, or its group as primary group or as member.
 func checkAccount(a accounts.Accounts, user string) error {
 	u, ok := a.User(user)
 	if !ok {
@@ -125,8 +125,15 @@ func checkAccount(a accounts.Accounts, user string) error {
 	if u.Home != sites.Home(user) {
 		return fmt.Errorf("%s has home %s, not %s", user, u.Home, sites.Home(user))
 	}
-	if g, ok := a.Group(user); !ok || g.GID != u.GID {
+	g, ok := a.Group(user)
+	if !ok || g.GID != u.GID {
 		return fmt.Errorf("the group of %s is not its own group %s", user, user)
+	}
+	// The home is 750: a member of its group could read the whole site.
+	for _, m := range g.Members {
+		if m != user {
+			return fmt.Errorf("the group %s lists %s, not a site user's group", user, m)
+		}
 	}
 	for _, o := range a.Users {
 		if o.Name != user && (o.UID == u.UID || o.GID == u.GID) {

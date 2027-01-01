@@ -2,12 +2,17 @@ package siteuser
 
 import (
 	"path/filepath"
+	"time"
 
 	"github.com/eeploi/eehelper/internal/program"
 	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/sites"
 	"github.com/eeploi/eehelper/internal/trust"
 )
+
+// ReleasesOwnTimeout is the most find may run: a release can hold tens of
+// thousands of folders, each with its own chown.
+const ReleasesOwnTimeout = 10 * time.Minute
 
 // ReleasesOwn gives the site's releases back to the site user user.
 //
@@ -73,7 +78,8 @@ func ReleasesOwn(env Env, user string) error {
 			"(", "-user", "root", "-o", "-user", env.DeployUser, ")",
 			"(", "-type", "d", "-o", "-links", "1", "(", "-type", "f", "-o", "-type", "l", ")", ")",
 			"-execdir", chown, "-h", user + ":", "--", "{}", "+"},
-		Dir: dir,
+		Dir:     dir,
+		Timeout: ReleasesOwnTimeout,
 	})
 	return printOut(env.Stdout, out, err)
 }

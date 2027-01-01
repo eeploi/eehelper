@@ -180,6 +180,8 @@ func TestCheckAccount(t *testing.T) {
 	}{
 		{"a site user", own, ownGroup, true},
 		{"listed as a member of its own group", own, "shop_example:x:1001:shop_example\n", true},
+		{"its group lists nginx's user", own, "shop_example:x:1001:www-data\n", false},
+		{"its group lists another site user", own, "shop_example:x:1001:shop_example,shop_other\n", false},
 		{"no user", "", ownGroup, false},
 		{"a system uid", "shop_example:x:999:1001::/srv/sites/shop_example:/usr/sbin/nologin\n", ownGroup, false},
 		{"another home", "shop_example:x:1001:1001::/home/shop_example:/usr/sbin/nologin\n", ownGroup, false},

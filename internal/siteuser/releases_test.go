@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/eeploi/eehelper/internal/program"
 	"github.com/eeploi/eehelper/internal/trust"
@@ -44,6 +45,9 @@ func TestReleasesOwn(t *testing.T) {
 	}
 	if len(s.runner.Calls) != 1 || s.runner.Calls[0].Path != "/usr/bin/find" || !reflect.DeepEqual(s.runner.Calls[0].Args, wantFind) {
 		t.Fatalf("ran %+v", s.runner.Calls)
+	}
+	if p := s.runner.Calls[0]; p.Timeout != 10*time.Minute || p.Stdin != nil || p.Stdout != nil || p.NewSession {
+		t.Errorf("options %+v, want a 10 minute limit only", p)
 	}
 	if dir == nil || !os.SameFile(dir, want) {
 		t.Errorf("find starts in %v, want the site folder", dir)
