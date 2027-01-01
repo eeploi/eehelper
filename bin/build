@@ -12,7 +12,9 @@ case $1 in amd64 | arm64) arch=$1 ;; *) usage ;; esac
 fail() { echo "bin/build: $1" >&2; exit 1; }
 module=$(sed -n 's/^module \([^ ]*\)$/\1/p' go.mod)
 toolchain=$(sed -n 's/^toolchain \(go[0-9][0-9.]*\)$/\1/p' go.mod)
-[ -n "$module" ] && [ -n "$toolchain" ] || fail "go.mod has no module or toolchain line"
+if [ -z "$module" ] || [ -z "$toolchain" ]; then
+  fail "go.mod has no module or toolchain line"
+fi
 version=$(cat VERSION)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION is not x.y.z"
 commit=$(git rev-parse HEAD)
