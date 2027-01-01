@@ -1,0 +1,54 @@
+#!/bin/bash
+# bin/build amd64|arm64: builds eehelper for Linux on that CPU into dist/ and
+# prints its SHA-256. Needs git and Go 1.21 or newer: Go fetches the pinned one.
+set -euo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+# git's own variables (GIT_DIR, GIT_INDEX_FILE, …) could point git at another
+# repo or index than the tree Go builds.
+for v in $(git rev-parse --local-env-vars); do unset "$v"; done
+
+usage() { echo "usage: bin/build amd64|arm64" >&2; exit 64; }
+[ $# -eq 1 ] || usage
+case $1 in amd64 | arm64) arch=$1 ;; *) usage ;; esac
+
+fail() { echo "bin/build: $1" >&2; exit 1; }
+module=$(sed -n 's/^module \([^ ]*\)$/\1/p' go.mod)
+toolchain=$(sed -n 's/^toolchain \(go[0-9][0-9.]*\)$/\1/p' go.mod)
+if [ -z "$module" ] || [ -z "$toolchain" ]; then
+  fail "go.mod has no module or toolchain line"
+fi
+version=$(cat VERSION)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION is not x.y.z"
+commit=$(git rev-parse HEAD)
+# Changes git doesn't have: the commit says so, so the build can't pass for the
+# commit. Changed tracked files count, and new or ignored files Go may build
+# from, whatever the git config hides. A name git quotes counts too, and so
+# does a file git is told to skip (skip-worktree, assume-unchanged).
+status=$(git -c core.excludesFile=/dev/null -c core.quotePath=false -c core.fsmonitor=false \
+  status --porcelain --untracked-files=all --ignored)
+tags=$(git ls-files -v)
+if grep -Eq '^[^?!]|^(\?\?|!!) ("|vendor/|(.*/)?go\.(mod|sum|work)(\.sum)?$|.*\.(go|s|syso)$)' <<<"$status" ||
+  grep -Eq '^([a-z]|S) ' <<<"$tags"; then
+  commit=$commit-dirty
+fi
+
+out=dist/eehelper-linux-$arch
+mkdir -p dist
+# D-8: one fixed build. The Go of the toolchain line, and only these variables,
+# whatever the caller has set. GOENV=off skips the settings of go env -w, and
+# GOWORK=off a go.work in a folder above. GOPROXY and GOSUMDB are set, so a
+# fetched toolchain is checked whatever the local Go's go.env says.
+goenv=(PATH="$PATH" HOME="$HOME" GOENV=off GOWORK=off GOFLAGS= GOTOOLCHAIN="$toolchain"
+  GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT= GOFIPS140=off)
+# Go reads an empty variable as unset, so the local Go's go.env could still
+# fill GOFLAGS or GOEXPERIMENT. Then the build stops.
+if [ -n "$(env -i "${goenv[@]}" go env GOFLAGS GOEXPERIMENT | tr -d '\n')" ]; then
+  fail "the local Go's go.env sets GOFLAGS or GOEXPERIMENT"
+fi
+env -i "${goenv[@]}" go build -mod=vendor -trimpath -buildvcs=false \
+  -ldflags="-buildid= -X $module/internal/buildinfo.Version=$version -X $module/internal/buildinfo.Commit=$commit" \
+  -o "$out" ./cmd/eehelper
+
+if command -v sha256sum > /dev/null; then sha256sum "$out"; else shasum -a 256 "$out"; fi

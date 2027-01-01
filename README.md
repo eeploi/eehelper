@@ -1,2 +1,35 @@
 # eehelper
-The only command the app may run as root on your server
+
+The only command the app may run as root on your server.
+
+The app connects to your server as a normal user. That user may run one program as root: this one. It has a fixed list of commands. Each command checks its arguments and does one fixed thing. Anything else is refused.
+
+This is the start: one command, `version`, and no release yet.
+
+## The promise
+
+Every line that runs as root is public source, and the binary rebuilds to the signed SHA-256.
+
+`eehelper version` prints the version, the commit and the Go version it was built from.
+
+## Build
+
+You need git and Go 1.21 or newer. Go fetches the version that `go.mod` pins.
+
+```bash
+bin/build amd64
+bin/build arm64
+```
+
+The binaries land in `dist/`, and the script prints their SHA-256. The same commit gives the same SHA-256 on any machine.
+
+## Tests
+
+```bash
+go test ./...
+```
+
+## More
+
+- [Decisions](DECISIONS.md): the choices made on purpose. Read it before an audit.
+- [Changelog](CHANGELOG.md)
