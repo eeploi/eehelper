@@ -1,5 +1,5 @@
 // D-3: GODEBUG settings are fixed here. The environment is cleared first, so
-// a caller's GODEBUG never counts.
+// a caller's GODEBUG drops out, except what the runtime read at start.
 //go:debug tarinsecurepath=0
 //go:debug zipinsecurepath=0
 
