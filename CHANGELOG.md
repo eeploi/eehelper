@@ -5,3 +5,4 @@ All notable changes to eehelper. A pull request adds its line under Unreleased. 
 ## Unreleased
 
 - The first code: the layout, a build that gives the same SHA-256 every time, CI for amd64 and arm64, our own minisign check, and one command, `version`.
+- The checks before every command: only the deploy user through sudo, a trusted config file, the system log, and the argument types the commands share.

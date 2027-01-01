@@ -1,0 +1,44 @@
+// Package argtype holds the kinds of argument the commands share, each with
+// its pattern and its length cap.
+package argtype
+
+import "regexp"
+
+// Type is a kind of argument. Only New makes one, so every pattern is anchored.
+type Type struct {
+	pattern *regexp.Regexp
+	max     int
+}
+
+// New makes a Type: a value must match expr as a whole and be at most max
+// bytes. expr must compile alone first, so a stray ")" can't close the
+// anchored group early.
+func New(expr string, max int) Type {
+	regexp.MustCompile(expr)
+	if max < 1 {
+		panic("argtype: max must be at least 1")
+	}
+	return Type{regexp.MustCompile(`^(?:` + expr + `)$`), max}
+}
+
+// Valid reports whether s is a value of this type. The zero Type takes nothing.
+func (t Type) Valid(s string) bool {
+	return t.pattern != nil && len(s) <= t.max && t.pattern.MatchString(s)
+}
+
+// D-17: the types the commands share, in one place.
+var (
+	// Domain is a domain name with at least two labels, in lower case. A label
+	// is at most 63 bytes, with no "-" at either end; the whole at most 253.
+	Domain = New(`[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+`, 253)
+
+	// SiteUser is a site user's name: a letter first, then a-z, 0-9 and _,
+	// with at least one _, at most 32 bytes. No standard user or group has one.
+	SiteUser = New(`[a-z][a-z0-9]*_[a-z0-9_]*`, 32)
+
+	// PHPVersion is a PHP version like 8.4.
+	PHPVersion = New(`[0-9]\.[0-9]`, 3)
+
+	// UserName is the deploy user's name, and what SUDO_USER must look like.
+	UserName = New(`[a-z][a-z0-9_-]{1,31}`, 32)
+)
