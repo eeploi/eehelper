@@ -32,6 +32,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2027-01-01, PR #1. From the bash helper, D-3.
 - **What:** the first thing `main` does is clear the environment. Then it sets `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `HOME=/root`, `TMPDIR=/tmp`, `LC_ALL=C` and the umask `022`, and it moves to `/`. Nothing else is kept.
 - **Why:** nothing the caller sets in its environment changes what root runs.
+- **Accepted:** the caller's resource limits (`ulimit`) still count, because sudo keeps most of them. To settle before the first command that changes the server.
 - **Where:** `internal/environ/environ.go`, `cmd/eehelper/main.go`
 
 ## D-3: The Go runtime's settings are fixed in the source
@@ -40,7 +41,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2027-01-01, PR #1
 - **What:** `GODEBUG` comes from `//go:debug` lines in `main`: `tarinsecurepath=0` and `zipinsecurepath=0`, the rest as Go's defaults for the `go` line. Clearing the environment drops a caller's `GODEBUG`. The runtime reads `GOGC`, `GOMEMLIMIT` and `GOMAXPROCS` before `main` runs, so `main` sets them back to the defaults.
 - **Why:** some `GODEBUG` settings weaken checks, such as archive paths with `..`. They must not depend on the caller.
-- **Accepted:** the runtime reads `GOTRACEBACK` and some `GODEBUG` settings (traces, `sbrk`, `cpu.*`) once at start. The program can't undo them. They change only what it prints and how it uses memory. sudo's default `env_reset` drops both before the program starts.
+- **Accepted:** the runtime reads `GOTRACEBACK` and some `GODEBUG` settings (traces, `sbrk`, `cpu.*`, `fips140`) once at start. The program can't undo them. Most change only what it prints or how it uses memory; `fips140` limits which crypto may run. sudo's default `env_reset` drops them before the program starts.
 - **Where:** `cmd/eehelper/main.go`, `internal/environ/environ.go`
 
 ## D-4: Three exit codes, picked in main

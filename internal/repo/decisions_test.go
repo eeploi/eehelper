@@ -141,6 +141,10 @@ func TestDecisions(t *testing.T) {
 			if d.Name() == "testdata" {
 				return filepath.SkipDir
 			}
+			// Another module or checkout inside this one, such as a worktree.
+			if rel != "." && (exists(filepath.Join(path, "go.mod")) || exists(filepath.Join(path, ".git"))) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if strings.HasSuffix(rel, ".md") || !d.Type().IsRegular() {
@@ -176,4 +180,9 @@ func TestDecisions(t *testing.T) {
 			}
 		}
 	}
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
