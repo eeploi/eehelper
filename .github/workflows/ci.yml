@@ -66,9 +66,12 @@ jobs:
         run: |
           copy="$RUNNER_TEMP/copy"
           cp -R . "$copy"
+          # The copy gets its own HOME, so its own build cache: nothing compiled is shared.
+          home2="$RUNNER_TEMP/home2"
+          mkdir -p "$home2"
           for arch in amd64 arm64; do
             a=$(bin/build "$arch" | cut -d ' ' -f 1)
-            b=$(cd "$copy" && bin/build "$arch" | cut -d ' ' -f 1)
+            b=$(cd "$copy" && HOME="$home2" bin/build "$arch" | cut -d ' ' -f 1)
             echo "linux/$arch $a"
             echo "- linux/$arch on $ARCH: \`$a\`" >> "$GITHUB_STEP_SUMMARY"
             [ "$a" = "$b" ] || { echo "linux/$arch differs between the two folders: $b"; exit 1; }

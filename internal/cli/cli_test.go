@@ -52,10 +52,36 @@ func TestCommandList(t *testing.T) {
 			t.Errorf("%s: no summary or no Run", c.Name)
 		}
 		for _, a := range c.Args {
-			p := a.Pattern.String()
-			if !name.MatchString(a.Name) || !strings.HasPrefix(p, "^(?:") || !strings.HasSuffix(p, ")$") {
+			if !name.MatchString(a.Name) || !madeWithPattern(a.Pattern) {
 				t.Errorf("%s <%s>: not a name, or a pattern not made with Pattern", c.Name, a.Name)
 			}
+		}
+	}
+}
+
+// madeWithPattern: p is "^(?:" expr ")$", and expr compiles alone, so the
+// anchors hold for every branch.
+func madeWithPattern(p *regexp.Regexp) bool {
+	s := p.String()
+	inner, ok := strings.CutPrefix(s, "^(?:")
+	if !ok {
+		return false
+	}
+	inner, ok = strings.CutSuffix(inner, ")$")
+	if !ok {
+		return false
+	}
+	_, err := regexp.Compile(inner)
+	return err == nil
+}
+
+func TestMadeWithPattern(t *testing.T) {
+	if !madeWithPattern(Pattern(`[a-z]+|x`)) {
+		t.Error("refused a pattern made with Pattern")
+	}
+	for _, p := range []string{`[a-z]+`, `^[a-z]+$`, `^(?:a)|(?:b)$`} {
+		if madeWithPattern(regexp.MustCompile(p)) {
+			t.Errorf("took %q", p)
 		}
 	}
 }
