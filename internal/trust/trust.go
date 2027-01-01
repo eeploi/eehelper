@@ -30,6 +30,11 @@ type Dir struct {
 // Open opens the folder at path and checks it. uid is who must own it: main
 // passes the effective user.
 func Open(path string, uid int) (*Dir, error) {
+	// A path like "/etc/x/" would make the link check below look through a
+	// link at /etc/x.
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("%q: not an absolute, clean path", path)
+	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err

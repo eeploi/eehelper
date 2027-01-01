@@ -100,6 +100,21 @@ func chmod(mode fs.FileMode) func(t *testing.T, dir string) string {
 	}
 }
 
+// TestFolderPathNotClean: "link/" and "link/." would get past the link check.
+func TestFolderPathNotClean(t *testing.T) {
+	dir := folder(t)
+	link := dir + "-link"
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link + "/", link + "/.", dir + "/", dir + "/.", dir + "/../etc", "etc"} {
+		if d, err := Open(path, uid); err == nil {
+			d.Close()
+			t.Errorf("opened %q", path)
+		}
+	}
+}
+
 func TestFolderWrongOwner(t *testing.T) {
 	if d, err := Open(folder(t), uid+1); err == nil || !strings.Contains(err.Error(), "wrong owner") {
 		if d != nil {

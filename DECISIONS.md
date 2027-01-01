@@ -122,7 +122,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-01, PR #2. From the bash helper, D-4.
-- **What:** root reads the config, and every later file, through one function in `internal/trust`. The folder and the file must be owned by the effective user, no link, and not writable by group or others. The folder is opened with `os.Root`. The checks run on the opened folder and file, so a swap between the check and the read is refused. The name is one file name, no path.
+- **What:** root reads the config, and every later file, through one function in `internal/trust`. The folder and the file must be owned by the effective user, no link, and not writable by group or others. The folder is opened with `os.Root`. The checks run on the opened folder and file, so a swap between the check and the read is refused. The folder's path must be absolute and clean, and the file's name is one name, no path.
 - **Why:** a file another user can change would let that user steer root.
 - **Where:** `internal/trust/trust.go`
 
