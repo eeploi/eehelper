@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -72,6 +73,167 @@ func (d *Dir) checkSelf() error {
 
 // Close closes the folder.
 func (d *Dir) Close() error { return d.root.Close() }
+
+// Path is the folder's path.
+func (d *Dir) Path() string { return d.path }
+
+// Sub opens the folder name in d, checked like d. With create, a missing one
+// is made first: mode 755, owned by d's user.
+func (d *Dir) Sub(name string, create bool) (*Dir, error) {
+	if err := fileName(name); err != nil {
+		return nil, err
+	}
+	at := filepath.Join(d.path, name)
+	if create {
+		err := d.root.Mkdir(name, 0o755)
+		if err == nil {
+			// Made just now, in a folder only d's user can change.
+			err = d.root.Lchown(name, d.uid, -1)
+			if err == nil {
+				err = d.root.Chmod(name, 0o755)
+			}
+		}
+		if err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+	}
+	root, fi, err := Folder(d.root, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := closed(fi, d.uid, true); err != nil {
+		root.Close()
+		return nil, fmt.Errorf("%s: %w", at, err)
+	}
+	return &Dir{root, at, d.uid}, nil
+}
+
+// Folder opens the folder name in parent as a new os.Root, and returns what
+// it opened. The folder is no link, and it is the one name named when it was
+// checked. Its owner and mode are the caller's to check: a site user's folders
+// are opened this way too.
+//
+// D-13: a swap between the check and the open is refused.
+func Folder(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
+	if err := fileName(name); err != nil {
+		return nil, nil, err
+	}
+	at := filepath.Join(parent.Name(), name)
+	named, err := parent.Lstat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if named.Mode()&fs.ModeSymlink != 0 {
+		return nil, nil, fmt.Errorf("%s: is a link", at)
+	}
+	if !named.IsDir() {
+		return nil, nil, fmt.Errorf("%s: not a folder", at)
+	}
+	root, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened, err := root.Stat(".")
+	if err == nil && !os.SameFile(named, opened) {
+		err = fmt.Errorf("%s: changed while it was opened", at)
+	}
+	if err != nil {
+		root.Close()
+		return nil, nil, err
+	}
+	return root, opened, nil
+}
+
+// Folder opens the folder name in d as Folder does: no link, owner and mode
+// not checked.
+func (d *Dir) Folder(name string) (*os.Root, fs.FileInfo, error) {
+	return Folder(d.root, name)
+}
+
+// Lstat describes name in d, a link as itself.
+func (d *Dir) Lstat(name string) (fs.FileInfo, error) {
+	if err := fileName(name); err != nil {
+		return nil, err
+	}
+	return d.root.Lstat(name)
+}
+
+// Names lists the names in d, sorted.
+func (d *Dir) Names() ([]string, error) {
+	f, err := d.root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// Remove removes the file name from d.
+func (d *Dir) Remove(name string) error {
+	if err := fileName(name); err != nil {
+		return err
+	}
+	return d.root.Remove(name)
+}
+
+// Lock takes an exclusive lock on the file name in d, made when missing, and
+// waits for it. The lock holds until unlock is called or the process ends.
+func (d *Dir) Lock(name string) (unlock func(), err error) {
+	if err := fileName(name); err != nil {
+		return nil, err
+	}
+	at := filepath.Join(d.path, name)
+	// A link, a fifo or a device is refused before it is opened.
+	if fi, err := d.root.Lstat(name); err == nil {
+		if !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s: not a regular file", at)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	f, err := d.root.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s: not a regular file", at)
+	}
+	if err == nil {
+		err = flock(f)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
+// flock waits for an exclusive lock on f. Closing f drops it.
+func flock(f *os.File) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var lerr error
+	err = conn.Control(func(fd uintptr) {
+		for {
+			lerr = syscall.Flock(int(fd), syscall.LOCK_EX)
+			if lerr != syscall.EINTR {
+				return
+			}
+		}
+	})
+	if err == nil {
+		err = lerr
+	}
+	return err
+}
 
 // Open opens the file name in d for reading, and checks it. name is one file
 // name, no path.

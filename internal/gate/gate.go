@@ -62,6 +62,9 @@ func (g *Gate) Admit() error {
 	return nil
 }
 
+// DeployUser is the config's deploy user, once Admit passed.
+func (g *Gate) DeployUser() string { return g.Config.DeployUser }
+
 // SetLimits gives every resource limit its fixed value, after the arguments
 // passed. If one can't be set, the command doesn't run.
 //

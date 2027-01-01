@@ -22,6 +22,7 @@ import (
 	"github.com/eeploi/eehelper/internal/gate"
 	"github.com/eeploi/eehelper/internal/limits"
 	"github.com/eeploi/eehelper/internal/program"
+	"github.com/eeploi/eehelper/internal/siteuser"
 )
 
 // D-4: the exit codes.
@@ -55,7 +56,13 @@ func main() {
 			Log:         gate.Syslog{},
 			Limits:      limits.Set,
 		}
-		env := cli.Env{Stdout: os.Stdout, Programs: program.Exec{}}
+		env := cli.Env{
+			Stdin:    os.Stdin,
+			Stdout:   os.Stdout,
+			Stderr:   os.Stderr,
+			Programs: program.Exec{},
+			System:   siteuser.Real(euid),
+		}
 		return run(cli.Commands, g, env, os.Args[1:], os.Stderr)
 	}))
 }

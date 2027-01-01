@@ -304,3 +304,130 @@ func TestWriteFailureLeavesNoTempFile(t *testing.T) {
 		t.Errorf("folder holds %q, want only f", got)
 	}
 }
+
+func TestSub(t *testing.T) {
+	dir := folder(t)
+	d := open(t, dir)
+	sub, err := d.Sub("sites", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	fi, err := os.Lstat(filepath.Join(dir, "sites"))
+	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o755 || sub.Path() != filepath.Join(dir, "sites") {
+		t.Fatalf("got %v, %v, path %s", fi, err, sub.Path())
+	}
+	// There already: opened as it is.
+	again, err := d.Sub("sites", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+	if _, err := d.Sub("none", false); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a missing folder without create: %v", err)
+	}
+}
+
+func TestSubRefused(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, dir string){
+		"a link": func(t *testing.T, dir string) {
+			os.Mkdir(filepath.Join(dir, "real"), 0o755)
+			if err := os.Symlink("real", filepath.Join(dir, "sites")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"writable by others": func(t *testing.T, dir string) {
+			os.Mkdir(filepath.Join(dir, "sites"), 0o755)
+			os.Chmod(filepath.Join(dir, "sites"), 0o757)
+		},
+		"a file": func(t *testing.T, dir string) { write(t, filepath.Join(dir, "sites"), "", 0o644) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := folder(t)
+			setup(t, dir)
+			for _, create := range []bool{false, true} {
+				if sub, err := open(t, dir).Sub("sites", create); err == nil {
+					sub.Close()
+					t.Errorf("create %v: opened", create)
+				}
+			}
+		})
+	}
+}
+
+// TestFolder: any owner and mode, but no link and a folder.
+func TestFolder(t *testing.T) {
+	dir := folder(t)
+	if err := os.Mkdir(filepath.Join(dir, "home"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(filepath.Join(dir, "home"), 0o777)
+	if err := os.Symlink("home", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	d := open(t, dir)
+	home, fi, err := d.Folder("home")
+	if err != nil || !fi.IsDir() {
+		t.Fatalf("got %v, %v", fi, err)
+	}
+	// A folder in it, through the Root it gave.
+	if err := os.Mkdir(filepath.Join(dir, "home", "site"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	site, _, err := Folder(home, "site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.Close()
+	home.Close()
+	for _, name := range []string{"link", "f", "none", "..", "home/site", ""} {
+		if r, _, err := d.Folder(name); err == nil {
+			r.Close()
+			t.Errorf("opened %q", name)
+		}
+	}
+}
+
+func TestNamesAndRemove(t *testing.T) {
+	dir := folder(t)
+	write(t, filepath.Join(dir, "b"), "", 0o644)
+	d := open(t, dir)
+	if names, err := d.Names(); err != nil || strings.Join(names, " ") != "b f" {
+		t.Fatalf("got %q, %v", names, err)
+	}
+	if err := d.Remove("b"); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := d.Names(); err != nil || strings.Join(names, " ") != "f" {
+		t.Fatalf("got %q, %v", names, err)
+	}
+	if err := d.Remove("../f"); err == nil {
+		t.Fatal("removed a path")
+	}
+}
+
+// TestLockRefused: a link or a fifo is never opened as the lock.
+func TestLockRefused(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, dir string){
+		"a link": func(t *testing.T, dir string) {
+			if err := os.Symlink("f", filepath.Join(dir, ".lock")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a fifo": func(t *testing.T, dir string) {
+			if err := syscall.Mkfifo(filepath.Join(dir, ".lock"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a folder": func(t *testing.T, dir string) { os.Mkdir(filepath.Join(dir, ".lock"), 0o700) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := folder(t)
+			setup(t, dir)
+			if unlock, err := open(t, dir).Lock(".lock"); err == nil {
+				unlock()
+				t.Fatal("locked")
+			}
+		})
+	}
+}

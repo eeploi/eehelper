@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,6 +56,15 @@ func TestMain(m *testing.M) {
 				os.Exit(1)
 			}
 			fmt.Printf("child %d\n", child.Process.Pid)
+			os.Exit(0)
+		case "big":
+			// More than a test's cap, on both.
+			fmt.Fprint(os.Stdout, strings.Repeat("x", 5000))
+			fmt.Fprint(os.Stderr, "err\n")
+			os.Exit(0)
+		case "session":
+			sid, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, 0, 0, 0)
+			fmt.Printf("pid %d pgid %d sid %d\n", os.Getpid(), syscall.Getpgrp(), sid)
 			os.Exit(0)
 		case "group":
 			// A child in its process group, then it hangs.
@@ -215,4 +226,146 @@ func childPid(t *testing.T, out []byte) int {
 	}
 	t.Fatalf("no child line in %q", out)
 	return 0
+}
+
+// TestDir: the program starts in the folder held open, also after its path
+// was swapped for a link to another folder.
+func TestDir(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the folder is passed through /proc: Linux only")
+	}
+	base := t.TempDir()
+	dir, other := filepath.Join(base, "site"), filepath.Join(base, "other")
+	for _, d := range []string{dir, other} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	held, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, dir); err != nil {
+		t.Fatal(err)
+	}
+	p := self(t, "report")
+	p.Dir = f
+	out, err := Exec{}.Run(p)
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var wd string
+	for _, line := range strings.Split(string(out), "\n") {
+		if s, ok := strings.CutPrefix(line, "wd "); ok {
+			wd = s
+		}
+	}
+	got, err := os.Stat(wd)
+	if err != nil || !os.SameFile(got, held) {
+		t.Fatalf("started in %q, want the folder held open", wd)
+	}
+}
+
+// TestPassThrough: output given to the program goes there whole, past the
+// cap, and Run returns none.
+func TestPassThrough(t *testing.T) {
+	var stdout, stderr strings.Builder
+	p := self(t, "big")
+	p.Stdout, p.Stderr = &stdout, &stderr
+	out, err := Exec{MaxOutput: 1000}.Run(p)
+	if err != nil || len(out) != 0 {
+		t.Fatalf("%v, returned %d bytes", err, len(out))
+	}
+	if stdout.Len() != 5000 || stderr.String() != "err\n" {
+		t.Fatalf("stdout %d bytes, stderr %q", stdout.Len(), stderr.String())
+	}
+}
+
+// TestPassThroughFiles: files go to the program as they are.
+func TestPassThroughFiles(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	p := self(t, "big")
+	p.Stdout, p.Stderr = f, f
+	if _, err := (Exec{MaxOutput: 1000}).Run(p); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := f.Stat(); err != nil || fi.Size() != 5004 {
+		t.Fatalf("wrote %v, %v", fi.Size(), err)
+	}
+}
+
+func TestStdoutWithoutStderr(t *testing.T) {
+	p := self(t, "big")
+	p.Stdout = io.Discard
+	if _, err := (Exec{}).Run(p); err == nil {
+		t.Fatal("ran with stdout and no stderr")
+	}
+}
+
+// TestProgramTimeout: a program's own time limit counts over the runner's.
+func TestProgramTimeout(t *testing.T) {
+	p := self(t, "hang")
+	p.Timeout = 300 * time.Millisecond
+	start := time.Now()
+	_, err := Exec{Timeout: time.Hour}.Run(p)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("took %s", took)
+	}
+	if err == nil || err.Error() != p.Path+": stopped at the time limit of 300ms" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// TestNewSession: the program leads a session of its own, and its process
+// group. Without the option it leads only its process group.
+func TestNewSession(t *testing.T) {
+	for _, session := range []bool{false, true} {
+		p := self(t, "session")
+		p.NewSession = session
+		out, err := Exec{}.Run(p)
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		var pid, pgid, sid int
+		if _, err := fmt.Sscanf(string(out), "pid %d pgid %d sid %d", &pid, &pgid, &sid); err != nil {
+			t.Fatalf("%q: %v", out, err)
+		}
+		if pgid != pid || (sid == pid) != session {
+			t.Errorf("new session %v: pid %d, pgid %d, sid %d", session, pid, pgid, sid)
+		}
+	}
+}
+
+// TestNewSessionTimeLimit: the time limit kills a child of a program in a
+// session of its own too.
+func TestNewSessionTimeLimit(t *testing.T) {
+	p := self(t, "group")
+	p.NewSession = true
+	out, err := Exec{Timeout: 500 * time.Millisecond, WaitDelay: time.Second}.Run(p)
+	if err == nil || err.Error() != p.Path+": stopped at the time limit of 500ms" {
+		t.Fatalf("got %v", err)
+	}
+	pid := childPid(t, out)
+	for i := 0; ; i++ {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			break
+		}
+		if i == 50 {
+			syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("the child %d lives on", pid)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
