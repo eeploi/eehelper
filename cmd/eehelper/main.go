@@ -20,6 +20,8 @@ import (
 	"github.com/eeploi/eehelper/internal/config"
 	"github.com/eeploi/eehelper/internal/environ"
 	"github.com/eeploi/eehelper/internal/gate"
+	"github.com/eeploi/eehelper/internal/limits"
+	"github.com/eeploi/eehelper/internal/program"
 )
 
 // D-4: the exit codes.
@@ -42,7 +44,8 @@ func main() {
 		// ends the program before main picks the exit code. Notify, not Ignore,
 		// so child processes still get the default SIGPIPE.
 		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
-		// D-18: the real values, the checks' only inputs.
+		// D-18: the real values, the checks' only inputs, and the real runner
+		// for the programs a command starts.
 		euid := os.Geteuid()
 		g := &gate.Gate{
 			EUID:        euid,
@@ -50,15 +53,17 @@ func main() {
 			SudoUser:    sudoUser,
 			ConfigDir:   config.Dir,
 			Log:         gate.Syslog{},
+			Limits:      limits.Set,
 		}
-		return run(cli.Commands, g, os.Args[1:], os.Stdout, os.Stderr)
+		env := cli.Env{Stdout: os.Stdout, Programs: program.Exec{}}
+		return run(cli.Commands, g, env, os.Args[1:], os.Stderr)
 	}))
 }
 
 // run runs one command. Every error comes back here, and only here is the
 // exit code picked.
-func run(cmds []cli.Command, g cli.Gate, args []string, stdout, stderr io.Writer) int {
-	err := cli.Run(cmds, args, stdout, g)
+func run(cmds []cli.Command, g cli.Gate, env cli.Env, args []string, stderr io.Writer) int {
+	err := cli.Run(cmds, args, env, g)
 	switch {
 	case err == nil:
 		return exitOK

@@ -3,17 +3,21 @@ package cli
 import (
 	"errors"
 	"io"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/eeploi/eehelper/internal/argtype"
 	"github.com/eeploi/eehelper/internal/buildinfo"
+	"github.com/eeploi/eehelper/internal/program"
+	"github.com/eeploi/eehelper/internal/program/programtest"
 )
 
 // gate stands in for the real checks: it notes what Run asks of it.
 type gate struct {
 	refuse  error
+	limits  error
 	steps   []string
 	records [][]string
 }
@@ -21,6 +25,11 @@ type gate struct {
 func (g *gate) Admit() error {
 	g.steps = append(g.steps, "admit")
 	return g.refuse
+}
+
+func (g *gate) SetLimits() error {
+	g.steps = append(g.steps, "limits")
+	return g.limits
 }
 
 func (g *gate) Record(command string, args []string) {
@@ -33,7 +42,7 @@ func TestVersion(t *testing.T) {
 	t.Cleanup(func() { buildinfo.Version, buildinfo.Commit = v, c })
 	buildinfo.Version, buildinfo.Commit = "1.2.3", "0123456789abcdef0123456789abcdef01234567"
 	var out strings.Builder
-	if err := Run(Commands, []string{"version"}, &out, &gate{}); err != nil {
+	if err := Run(Commands, []string{"version"}, Env{Stdout: &out}, &gate{}); err != nil {
 		t.Fatal(err)
 	}
 	want := "version 1.2.3\ncommit 0123456789abcdef0123456789abcdef01234567\ngo " + buildinfo.GoVersion() + "\n"
@@ -44,7 +53,7 @@ func TestVersion(t *testing.T) {
 
 func TestHelpListsEveryCommand(t *testing.T) {
 	var out strings.Builder
-	if err := Run(Commands, []string{"--help"}, &out, &gate{}); err != nil {
+	if err := Run(Commands, []string{"--help"}, Env{Stdout: &out}, &gate{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(out.String(), "usage: eehelper ") {
@@ -96,7 +105,7 @@ var testCommands = []Command{{
 	Name:    "site-test",
 	Args:    []Arg{{Name: "user", Type: argtype.New(`[a-z][a-z0-9_]*`, MaxArgLen)}},
 	Summary: "A test command.",
-	Run:     func(io.Writer, []string) error { return nil },
+	Run:     func(Env, []string) error { return nil },
 }}
 
 func TestUsageErrors(t *testing.T) {
@@ -115,7 +124,7 @@ func TestUsageErrors(t *testing.T) {
 		{"site-test", "a" + strings.Repeat("b", MaxArgLen)},
 	} {
 		g := &gate{}
-		err := Run(testCommands, args, io.Discard, g)
+		err := Run(testCommands, args, Env{Stdout: io.Discard}, g)
 		if !IsUsage(err) {
 			t.Errorf("%q: got %v, want a usage error", args, err)
 		}
@@ -127,7 +136,7 @@ func TestUsageErrors(t *testing.T) {
 
 func TestGoodArgument(t *testing.T) {
 	for _, arg := range []string{"a", "site_1", "a" + strings.Repeat("b", MaxArgLen-1)} {
-		if err := Run(testCommands, []string{"site-test", arg}, io.Discard, &gate{}); err != nil {
+		if err := Run(testCommands, []string{"site-test", arg}, Env{Stdout: io.Discard}, &gate{}); err != nil {
 			t.Errorf("%q: %v", arg, err)
 		}
 	}
@@ -135,8 +144,8 @@ func TestGoodArgument(t *testing.T) {
 
 func TestCommandErrorComesBack(t *testing.T) {
 	failed := errors.New("failed")
-	cmds := []Command{{Name: "fail", Summary: "Fails.", Run: func(io.Writer, []string) error { return failed }}}
-	if err := Run(cmds, []string{"fail"}, io.Discard, &gate{}); err != failed || IsUsage(err) {
+	cmds := []Command{{Name: "fail", Summary: "Fails.", Run: func(Env, []string) error { return failed }}}
+	if err := Run(cmds, []string{"fail"}, Env{Stdout: io.Discard}, &gate{}); err != failed || IsUsage(err) {
 		t.Fatalf("got %v, want the command's own error", err)
 	}
 }
@@ -148,15 +157,15 @@ func TestOrder(t *testing.T) {
 		Name:    "site-test",
 		Args:    []Arg{{Name: "user", Type: argtype.SiteUser}},
 		Summary: "A test command.",
-		Run: func(io.Writer, []string) error {
+		Run: func(Env, []string) error {
 			g.steps = append(g.steps, "run")
 			return nil
 		},
 	}}
-	if err := Run(cmds, []string{"site-test", "shop_example"}, io.Discard, g); err != nil {
+	if err := Run(cmds, []string{"site-test", "shop_example"}, Env{Stdout: io.Discard}, g); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(g.steps, " ") != "admit record run" {
+	if strings.Join(g.steps, " ") != "admit limits record run" {
 		t.Errorf("steps %q", g.steps)
 	}
 	if len(g.records) != 1 || strings.Join(g.records[0], " ") != "site-test shop_example" {
@@ -173,11 +182,11 @@ func TestRefusalComesFirst(t *testing.T) {
 		Name:    "site-test",
 		Args:    []Arg{{Name: "user", Type: argtype.SiteUser}},
 		Summary: "A test command.",
-		Run:     func(io.Writer, []string) error { ran = true; return nil },
+		Run:     func(Env, []string) error { ran = true; return nil },
 	}}
 	for _, args := range [][]string{nil, {"unknown"}, {"site-test"}, {"site-test", "BAD"}, {"site-test", "shop_example"}} {
 		g := &gate{refuse: refused}
-		if err := Run(cmds, args, io.Discard, g); err != refused || !IsRefused(err) || IsUsage(err) {
+		if err := Run(cmds, args, Env{Stdout: io.Discard}, g); err != refused || !IsRefused(err) || IsUsage(err) {
 			t.Errorf("%q: got %v, want the refusal", args, err)
 		}
 		if len(g.records) != 0 || ran {
@@ -191,12 +200,91 @@ func TestRefusalComesFirst(t *testing.T) {
 func TestOpenSkipsTheGate(t *testing.T) {
 	for _, args := range [][]string{{"--help"}, {"version"}, {"--help", "x"}, {"version", "x"}} {
 		g := &gate{refuse: &Refusal{"refused"}}
-		err := Run(Commands, args, io.Discard, g)
+		err := Run(Commands, args, Env{Stdout: io.Discard}, g)
 		if len(args) == 1 && err != nil || len(args) == 2 && !IsUsage(err) {
 			t.Errorf("%q: got %v", args, err)
 		}
 		if len(g.steps) != 0 {
 			t.Errorf("%q: the gate saw %q", args, g.steps)
+		}
+	}
+}
+
+// TestLimitsOnlyForARunningCommand: a wrong call sets no limits; a failure to
+// set them stops the call before the log and the command.
+func TestLimitsOnlyForARunningCommand(t *testing.T) {
+	for _, args := range [][]string{nil, {"unknown"}, {"site-test"}, {"site-test", "BAD"}} {
+		g := &gate{}
+		Run(testCommands, args, Env{Stdout: io.Discard}, g)
+		if strings.Join(g.steps, " ") != "admit" {
+			t.Errorf("%q: steps %q", args, g.steps)
+		}
+	}
+	failed := errors.New("resource limits: failed")
+	ran := false
+	cmds := []Command{{Name: "server-test", Summary: "A test command.", Run: func(Env, []string) error { ran = true; return nil }}}
+	g := &gate{limits: failed}
+	if err := Run(cmds, []string{"server-test"}, Env{Stdout: io.Discard}, g); err != failed || IsRefused(err) || IsUsage(err) {
+		t.Fatalf("got %v, want the limits' own error", err)
+	}
+	if ran || len(g.records) != 0 {
+		t.Fatalf("ran %v, logged %q", ran, g.records)
+	}
+}
+
+// TestNginxCommands: each runs its one program, with no stdin, after the
+// checks, and is logged once. What the program prints comes out on stdout.
+func TestNginxCommands(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		want program.Program
+	}{
+		{"nginx-test", program.Program{Path: "/usr/sbin/nginx", Args: []string{"-t"}}},
+		{"nginx-reload", program.Program{Path: "/usr/bin/systemctl", Args: []string{"reload", "nginx"}}},
+	} {
+		g := &gate{}
+		r := &programtest.Runner{Output: []byte("nginx: ok\n")}
+		var out strings.Builder
+		if err := Run(Commands, []string{c.name}, Env{Stdout: &out, Programs: r}, g); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if len(r.Calls) != 1 || !reflect.DeepEqual(r.Calls[0], c.want) {
+			t.Errorf("%s: ran %+v, want %+v", c.name, r.Calls, c.want)
+		}
+		if out.String() != "nginx: ok\n" {
+			t.Errorf("%s: printed %q", c.name, out.String())
+		}
+		if strings.Join(g.steps, " ") != "admit limits record" || len(g.records) != 1 || strings.Join(g.records[0], " ") != c.name {
+			t.Errorf("%s: steps %q, logged %q", c.name, g.steps, g.records)
+		}
+	}
+}
+
+// TestNginxFailure: a program that fails comes back as the command's error,
+// after what it printed.
+func TestNginxFailure(t *testing.T) {
+	failed := &program.Error{Path: "/usr/sbin/nginx", How: "exit status 1"}
+	for _, name := range []string{"nginx-test", "nginx-reload"} {
+		r := &programtest.Runner{Output: []byte("nginx: [emerg] unknown directive\n"), Err: failed}
+		var out strings.Builder
+		if err := Run(Commands, []string{name}, Env{Stdout: &out, Programs: r}, &gate{}); err != failed {
+			t.Errorf("%s: got %v, want the program's error", name, err)
+		}
+		if out.String() != "nginx: [emerg] unknown directive\n" {
+			t.Errorf("%s: printed %q", name, out.String())
+		}
+	}
+}
+
+// TestNginxRefused: a refused caller runs no program.
+func TestNginxRefused(t *testing.T) {
+	for _, name := range []string{"nginx-test", "nginx-reload"} {
+		r := &programtest.Runner{}
+		if err := Run(Commands, []string{name}, Env{Stdout: io.Discard, Programs: r}, &gate{refuse: &Refusal{"refused"}}); !IsRefused(err) {
+			t.Errorf("%s: got %v, want the refusal", name, err)
+		}
+		if len(r.Calls) != 0 {
+			t.Errorf("%s: ran %+v", name, r.Calls)
 		}
 	}
 }

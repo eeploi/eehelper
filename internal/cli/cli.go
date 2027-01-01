@@ -9,6 +9,8 @@ import (
 
 	"github.com/eeploi/eehelper/internal/argtype"
 	"github.com/eeploi/eehelper/internal/buildinfo"
+	"github.com/eeploi/eehelper/internal/nginx"
+	"github.com/eeploi/eehelper/internal/program"
 )
 
 // MaxArgLen caps every argument, whatever its pattern.
@@ -27,7 +29,16 @@ type Command struct {
 	Summary string
 	// D-11: an open command runs for anyone, with no other check and no log.
 	Open bool
-	Run  func(stdout io.Writer, args []string) error
+	Run  func(env Env, args []string) error
+}
+
+// Env is what a command works with.
+//
+// D-18: a command gets the programs it runs through Programs, a value like
+// the checks' inputs. main passes the real runner; tests pass their own.
+type Env struct {
+	Stdout   io.Writer
+	Programs program.Runner
 }
 
 // Gate is what every call passes before its command runs, but --help and an
@@ -36,7 +47,10 @@ type Gate interface {
 	// Admit checks who calls and reads the config, before the arguments are
 	// checked. Its error is a *Refusal.
 	Admit() error
-	// Record logs the call, after its arguments passed.
+	// SetLimits gives every resource limit its fixed value, after the
+	// arguments passed. Its error is a failure, not a refusal.
+	SetLimits() error
+	// Record logs the call, after the limits are set.
 	Record(command string, args []string)
 }
 
@@ -60,11 +74,21 @@ var Commands = []Command{
 		Open:    true,
 		Run:     version,
 	},
+	{
+		Name:    "nginx-test",
+		Summary: "Test nginx's config and print what nginx says.",
+		Run:     func(env Env, _ []string) error { return nginx.Test(env.Stdout, env.Programs) },
+	},
+	{
+		Name:    "nginx-reload",
+		Summary: "Reload nginx through systemd.",
+		Run:     func(env Env, _ []string) error { return nginx.Reload(env.Stdout, env.Programs) },
+	},
 }
 
 // D-5: version tells what was built, so anyone can rebuild it and compare.
-func version(stdout io.Writer, _ []string) error {
-	_, err := fmt.Fprintf(stdout, "version %s\ncommit %s\ngo %s\n",
+func version(env Env, _ []string) error {
+	_, err := fmt.Fprintf(env.Stdout, "version %s\ncommit %s\ngo %s\n",
 		buildinfo.Version, buildinfo.Commit, buildinfo.GoVersion())
 	return err
 }
@@ -73,14 +97,14 @@ func version(stdout io.Writer, _ []string) error {
 // back to main, which picks the exit code.
 //
 // D-12: the order. --help and an open command run first, for anyone. Every
-// other call passes the gate, then its arguments are checked, then it is
-// logged, then it runs.
-func Run(cmds []Command, args []string, stdout io.Writer, gate Gate) error {
+// other call passes the gate, then its arguments are checked, then the
+// resource limits are set, then it is logged, then it runs.
+func Run(cmds []Command, args []string, env Env, gate Gate) error {
 	if len(args) > 0 && args[0] == "--help" {
 		if len(args) > 1 {
 			return &UsageError{"--help takes no arguments"}
 		}
-		_, err := io.WriteString(stdout, Usage(cmds))
+		_, err := io.WriteString(env.Stdout, Usage(cmds))
 		return err
 	}
 	var cmd *Command
@@ -111,9 +135,13 @@ func Run(cmds []Command, args []string, stdout io.Writer, gate Gate) error {
 		}
 	}
 	if !open {
+		// Before the log, so a caller's limits can't keep the line out.
+		if err := gate.SetLimits(); err != nil {
+			return err
+		}
 		gate.Record(cmd.Name, rest)
 	}
-	return cmd.Run(stdout, rest)
+	return cmd.Run(env, rest)
 }
 
 // Usage lists every command with its arguments.

@@ -49,7 +49,7 @@ const good = "# Written by the setup.\nDEPLOY_USER=deploy\n"
 
 // passing is a gate every check passes: root, through sudo as the deploy user.
 func passing(t *testing.T, log io.Writer) *Gate {
-	return &Gate{EUID: 0, ConfigOwner: uid, SudoUser: "deploy", ConfigDir: etc(t, good), Log: log}
+	return &Gate{EUID: 0, ConfigOwner: uid, SudoUser: "deploy", ConfigDir: etc(t, good), Log: log, Limits: func() error { return nil }}
 }
 
 func TestAdmit(t *testing.T) {
@@ -122,9 +122,9 @@ func TestRefusals(t *testing.T) {
 				Name:    "site-test",
 				Args:    []cli.Arg{{Name: "user", Type: argtype.SiteUser}},
 				Summary: "A test command.",
-				Run:     func(io.Writer, []string) error { ran = true; return nil },
+				Run:     func(cli.Env, []string) error { ran = true; return nil },
 			}}
-			err := cli.Run(cmds, []string{"site-test", "shop_example"}, io.Discard, g)
+			err := cli.Run(cmds, []string{"site-test", "shop_example"}, cli.Env{Stdout: io.Discard}, g)
 			if !cli.IsRefused(err) {
 				t.Fatalf("got %v, want a refusal", err)
 			}
@@ -151,7 +151,7 @@ func TestLogLine(t *testing.T) {
 		Name:    "site-test",
 		Args:    []cli.Arg{{Name: "domain", Type: argtype.Domain}, {Name: "user", Type: argtype.SiteUser}},
 		Summary: "A test command.",
-		Run: func(io.Writer, []string) error {
+		Run: func(cli.Env, []string) error {
 			if len(log) != 1 {
 				t.Errorf("not logged before the command ran: %q", log)
 			}
@@ -160,7 +160,7 @@ func TestLogLine(t *testing.T) {
 			return err
 		},
 	}}
-	if err := cli.Run(cmds, []string{"site-test", "example.com", "shop_example"}, io.Discard, passing(t, &log)); err != nil {
+	if err := cli.Run(cmds, []string{"site-test", "example.com", "shop_example"}, cli.Env{Stdout: io.Discard}, passing(t, &log)); err != nil {
 		t.Fatal(err)
 	}
 	if stdin != "secret-password\n" {
@@ -189,7 +189,7 @@ func TestOpenLogsNothing(t *testing.T) {
 	var log logLines
 	g := &Gate{EUID: 1000, ConfigOwner: uid, ConfigDir: filepath.Join(t.TempDir(), "none"), Log: &log}
 	for _, args := range [][]string{{"version"}, {"--help"}} {
-		if err := cli.Run(cli.Commands, args, io.Discard, g); err != nil {
+		if err := cli.Run(cli.Commands, args, cli.Env{Stdout: io.Discard}, g); err != nil {
 			t.Errorf("%q: %v", args, err)
 		}
 	}
@@ -201,8 +201,54 @@ func TestOpenLogsNothing(t *testing.T) {
 // TestBrokenLogGoesOn: a system log that can't be reached doesn't stop the call.
 func TestBrokenLogGoesOn(t *testing.T) {
 	ran := false
-	cmds := []cli.Command{{Name: "server-test", Summary: "A test command.", Run: func(io.Writer, []string) error { ran = true; return nil }}}
-	if err := cli.Run(cmds, []string{"server-test"}, io.Discard, passing(t, brokenLog{})); err != nil || !ran {
+	cmds := []cli.Command{{Name: "server-test", Summary: "A test command.", Run: func(cli.Env, []string) error { ran = true; return nil }}}
+	if err := cli.Run(cmds, []string{"server-test"}, cli.Env{Stdout: io.Discard}, passing(t, brokenLog{})); err != nil || !ran {
 		t.Fatalf("got %v, ran %v", err, ran)
+	}
+}
+
+// TestLimitsBeforeTheLog: the limits are set after the checks and before the
+// log line, so a caller's limits can't keep the line out.
+func TestLimitsBeforeTheLog(t *testing.T) {
+	var log logLines
+	g := passing(t, &log)
+	var steps []string
+	g.Limits = func() error {
+		steps = append(steps, "limits, log "+strings.Join(log, ""))
+		return nil
+	}
+	cmds := []cli.Command{{Name: "server-test", Summary: "A test command.", Run: func(cli.Env, []string) error {
+		steps = append(steps, "run, log "+strings.Join(log, ""))
+		return nil
+	}}}
+	if err := cli.Run(cmds, []string{"server-test"}, cli.Env{Stdout: io.Discard}, g); err != nil {
+		t.Fatal(err)
+	}
+	if want := "limits, log |run, log deploy: server-test"; strings.Join(steps, "|") != want {
+		t.Fatalf("steps %q, want %q", strings.Join(steps, "|"), want)
+	}
+}
+
+// TestLimitsFailure: limits that can't be set, or none given, stop the call
+// before the log and the command. It is a failure, not a refusal.
+func TestLimitsFailure(t *testing.T) {
+	for name, limits := range map[string]func() error{
+		"fails":      func() error { return errors.New("nofile: operation not permitted") },
+		"none given": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var log logLines
+			g := passing(t, &log)
+			g.Limits = limits
+			ran := false
+			cmds := []cli.Command{{Name: "server-test", Summary: "A test command.", Run: func(cli.Env, []string) error { ran = true; return nil }}}
+			err := cli.Run(cmds, []string{"server-test"}, cli.Env{Stdout: io.Discard}, g)
+			if err == nil || cli.IsRefused(err) || cli.IsUsage(err) || !strings.HasPrefix(err.Error(), "resource limits: ") {
+				t.Fatalf("got %v, want a failure", err)
+			}
+			if ran || len(log) != 0 {
+				t.Fatalf("ran %v, logged %q", ran, log)
+			}
+		})
 	}
 }
