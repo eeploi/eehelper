@@ -17,7 +17,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/eeploi/eehelper/internal/cli"
+	"github.com/eeploi/eehelper/internal/config"
 	"github.com/eeploi/eehelper/internal/environ"
+	"github.com/eeploi/eehelper/internal/gate"
 )
 
 // D-4: the exit codes.
@@ -29,7 +31,9 @@ const (
 
 func main() {
 	os.Exit(guard(os.Stderr, func() int {
-		// D-2: the environment is cleared before anything else runs.
+		// D-2: SUDO_USER is read first, and kept only for the caller check and
+		// the log. Then the environment is cleared, before anything else runs.
+		sudoUser := os.Getenv("SUDO_USER")
 		if err := environ.Reset(); err != nil {
 			fmt.Fprintf(os.Stderr, "eehelper: %s\n", oneLine(err.Error()))
 			return exitFailed
@@ -38,19 +42,32 @@ func main() {
 		// ends the program before main picks the exit code. Notify, not Ignore,
 		// so child processes still get the default SIGPIPE.
 		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
-		return run(cli.Commands, os.Args[1:], os.Stdout, os.Stderr)
+		// D-18: the real values, the checks' only inputs.
+		euid := os.Geteuid()
+		g := &gate.Gate{
+			EUID:        euid,
+			ConfigOwner: euid,
+			SudoUser:    sudoUser,
+			ConfigDir:   config.Dir,
+			Log:         gate.Syslog{},
+		}
+		return run(cli.Commands, g, os.Args[1:], os.Stdout, os.Stderr)
 	}))
 }
 
 // run runs one command. Every error comes back here, and only here is the
 // exit code picked.
-func run(cmds []cli.Command, args []string, stdout, stderr io.Writer) int {
-	err := cli.Run(cmds, args, stdout)
+func run(cmds []cli.Command, g cli.Gate, args []string, stdout, stderr io.Writer) int {
+	err := cli.Run(cmds, args, stdout, g)
 	switch {
 	case err == nil:
 		return exitOK
 	case cli.IsUsage(err):
 		fmt.Fprintf(stderr, "eehelper: %s\n%s", oneLine(err.Error()), cli.Usage(cmds))
+		return exitUsage
+	// D-4: a refusal is one line with the reason, no usage: nothing ran.
+	case cli.IsRefused(err):
+		fmt.Fprintf(stderr, "eehelper: %s\n", oneLine(err.Error()))
 		return exitUsage
 	default:
 		fmt.Fprintf(stderr, "eehelper: %s\n", oneLine(err.Error()))

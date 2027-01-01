@@ -29,8 +29,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-2: A fixed environment
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #1. From the bash helper, D-3.
-- **What:** the first thing `main` does is clear the environment. Then it sets `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `HOME=/root`, `TMPDIR=/tmp`, `LC_ALL=C` and the umask `022`, and it moves to `/`. Nothing else is kept.
+- **Decided:** 2027-01-01, PR #1; `SUDO_USER` in PR #2. From the bash helper, D-3.
+- **What:** the first thing `main` does is read `SUDO_USER`, kept only for the caller check and the log (D-12, D-16). Then it clears the environment. Then it sets `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `HOME=/root`, `TMPDIR=/tmp`, `LC_ALL=C` and the umask `022`, and it moves to `/`. Nothing else is kept.
 - **Why:** nothing the caller sets in its environment changes what root runs.
 - **Accepted:** the caller's resource limits (`ulimit`) still count, because sudo keeps most of them. To settle before the first command that changes the server.
 - **Where:** `internal/environ/environ.go`, `cmd/eehelper/main.go`
@@ -47,8 +47,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-4: Three exit codes, picked in main
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #1
-- **What:** eehelper exits 0 when done, 1 when it failed and 64 on wrong usage. A command returns its error to `main`, and only `main` picks the exit code. A panic is caught: one line on stderr, exit 1. Every error is one line of printable text.
+- **Decided:** 2027-01-01, PR #1; refusals in PR #2, from the bash helper, where a refusal exits 64.
+- **What:** eehelper exits 0 when done, 1 when it failed and 64 on wrong usage. A refusal before the command runs (D-12) exits 64 too, with one line and no usage: nothing ran. Exit 1 stays for a failure after a command started. A command returns its error to `main`, and only `main` picks the exit code. A panic is caught: one line on stderr, exit 1. Every error is one line of printable text.
 - **Why:** the app reads the exit code. Go's own exit for a panic, 2 with a stack trace, would add a fourth code and print anything. An error that returns lets deferred cleanup run, where an exit would skip it.
 - **Where:** `cmd/eehelper/main.go`
 
@@ -100,3 +100,70 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** `CHANGELOG.md` starts with `## Unreleased`. Each release gets a heading `## <version>`, never a date. A release's date is its GitHub release and tag. A pull request adds its line under Unreleased. A test checks the headings.
 - **Why:** one date, in one place.
 - **Where:** `internal/repo/changelog_test.go`
+
+## D-11: version and --help are for anyone, before every check
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #2. From the bash helper, D-48.
+- **What:** `eehelper version` and `eehelper --help` run for any user, with or without sudo. They come before every other check, read no config and go to no log. An argument after them is a wrong call. Only a command the list marks `Open` runs like this, and a test holds that to `version`.
+- **Why:** which helper is installed, and what it takes, needs no root. Both read nothing and change nothing.
+- **Where:** `internal/cli/cli.go`
+
+## D-12: Only the deploy user, through sudo
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #2. From the bash helper, D-2 and D-48.
+- **What:** every other call passes these steps, in this order. A caller that isn't root is refused: "runs only through sudo, as the deploy user". Only then is the config read (D-13, D-14); a missing one is refused. `SUDO_USER` must be the config's `DEPLOY_USER`, so root without sudo is refused too. Then the arguments are checked (D-1). Then the call is logged (D-16), and the command runs. A refusal exits 64 (D-4).
+- **Why:** one caller, one sudo rule. A caller that isn't root never came through the sudo rule.
+- **Accepted:** the check trusts `SUDO_USER`. The sudo rule keeps sudo's default `env_reset` and lets the caller set no variable, so the caller can't change it. A rule that did would let any name through.
+- **Where:** `internal/cli/cli.go`, `internal/gate/gate.go`
+
+## D-13: Root reads only files root alone can change
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #2. From the bash helper, D-4.
+- **What:** root reads the config, and every later file, through one function in `internal/trust`. The folder and the file must be owned by the effective user, no link, and not writable by group or others. The folder is opened with `os.Root`. The checks run on the opened folder and file, so a swap between the check and the read is refused. The folder's path must be absolute and clean, and the file's name is one name, no path.
+- **Why:** a file another user can change would let that user steer root.
+- **Where:** `internal/trust/trust.go`
+
+## D-14: The config is parsed, never run
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #2. From the bash helper, D-5.
+- **What:** the config is `/etc/eehelper/eehelper.conf`, at most 4 KB, read line by line. It holds `DEPLOY_USER=<name>` exactly once, a user name (D-17) that isn't `root`. Empty lines and lines that start with `#` are skipped. Any other line is refused. There is no default: the setup writes the config.
+- **Why:** a parsed file gives only the values it may give. The deploy user's name comes from the server, not from the code.
+- **Where:** `internal/config/config.go`
+
+## D-15: Files are written whole
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #2
+- **What:** one function writes a file in a trusted folder (D-13), through `os.Root`. It writes a temp file in the same folder, sets the mode, gives it to the effective user and syncs it. Then it renames it over the target. A target that is there must be a regular file: a link, a folder or anything else is refused. A mode above 755 is refused. After a failure no temp file stays. No command uses it yet.
+- **Why:** a reader sees the old file or the new one, never half of one. A link can't send root's write somewhere else.
+- **Accepted:** a crash between the create and the rename can leave a temp file, `.<name>.tmp-<random>`.
+- **Where:** `internal/trust/trust.go`
+
+## D-16: Every call goes to the system log, never stdin
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #2. From the bash helper, D-11.
+- **What:** a call that passed its checks (D-12) logs one line before its command runs, tag `eehelper`: `<caller>: <command> <arguments>`. Only the checked arguments, never stdin. A refused call, version and --help log nothing.
+- **Why:** a record of what root did, without secrets. The checked arguments hold none.
+- **Accepted:** if the system log can't be reached, the call goes on, as in the bash helper. The line doesn't say how the command ended.
+- **Where:** `internal/gate/gate.go`
+
+## D-17: The argument types the commands share
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #2. The patterns are the bash helper's.
+- **What:** the types live in `internal/argtype`, each a pattern the whole value must match and a length cap. Domain: at least two labels of `a-z`, `0-9` and inner `-`, each at most 63 bytes, the whole at most 253. Site user: `[a-z][a-z0-9_]{0,31}` with an `_` after the first letter. PHP version: `[0-9]\.[0-9]`. User name, for the deploy user and `SUDO_USER`: `[a-z][a-z0-9_-]{1,31}`. A fuzz test holds each type to a plain check of its rule. The reserved site user names come with the site user commands.
+- **Why:** one place to read and audit. A command can't loosen a type for itself.
+- **Where:** `internal/argtype/argtype.go`
+
+## D-18: The checks take their inputs as values
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #2
+- **What:** the binary has no test or dry-run switch. The checks take the effective user, the config's owner, `SUDO_USER`, the config folder and the log as values. `main` passes the real ones; the config's owner is the effective user. Tests pass their own.
+- **Why:** nothing a caller sets can switch a check off. The bash helper read its dry run from the environment (its D-12), which `main` now clears (D-2).
+- **Where:** `internal/gate/gate.go`, `cmd/eehelper/main.go`

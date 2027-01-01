@@ -19,6 +19,18 @@ var testCommands = []cli.Command{
 	{Name: "crash", Summary: "Panics.", Run: func(io.Writer, []string) error { panic("boom\nsecond line") }},
 }
 
+// testGate passes every call, or refuses every call with its reason.
+type testGate struct{ refuse string }
+
+func (g testGate) Admit() error {
+	if g.refuse != "" {
+		return &cli.Refusal{Reason: g.refuse}
+	}
+	return nil
+}
+
+func (testGate) Record(string, []string) {}
+
 func TestExitCodes(t *testing.T) {
 	for _, c := range []struct {
 		args []string
@@ -33,7 +45,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"ok", "extra"}, exitUsage},
 	} {
 		var stderr strings.Builder
-		code := guard(&stderr, func() int { return run(testCommands, c.args, io.Discard, &stderr) })
+		code := guard(&stderr, func() int { return run(testCommands, testGate{}, c.args, io.Discard, &stderr) })
 		if code != c.code {
 			t.Errorf("%q: exit %d, want %d (stderr %q)", c.args, code, c.code, stderr.String())
 		}
@@ -42,15 +54,24 @@ func TestExitCodes(t *testing.T) {
 
 func TestUsageErrorPrintsUsage(t *testing.T) {
 	var stderr strings.Builder
-	run(testCommands, []string{"unknown"}, io.Discard, &stderr)
+	run(testCommands, testGate{}, []string{"unknown"}, io.Discard, &stderr)
 	if want := "eehelper: unknown command\n" + cli.Usage(testCommands); stderr.String() != want {
 		t.Fatalf("stderr %q, want %q", stderr.String(), want)
 	}
 }
 
+// TestRefusalIsOneLine: exit 64 like a wrong call, with the reason and no usage.
+func TestRefusalIsOneLine(t *testing.T) {
+	var stderr strings.Builder
+	code := run(testCommands, testGate{refuse: "refused\nsecond line"}, []string{"ok"}, io.Discard, &stderr)
+	if code != exitUsage || stderr.String() != "eehelper: refused second line\n" {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+}
+
 func TestFailureIsOneLine(t *testing.T) {
 	var stderr strings.Builder
-	run(testCommands, []string{"fail"}, io.Discard, &stderr)
+	run(testCommands, testGate{}, []string{"fail"}, io.Discard, &stderr)
 	if stderr.String() != "eehelper: it failed second line\n" {
 		t.Fatalf("stderr %q", stderr.String())
 	}
@@ -58,7 +79,7 @@ func TestFailureIsOneLine(t *testing.T) {
 
 func TestPanicIsOneLine(t *testing.T) {
 	var stderr strings.Builder
-	code := guard(&stderr, func() int { return run(testCommands, []string{"crash"}, io.Discard, &stderr) })
+	code := guard(&stderr, func() int { return run(testCommands, testGate{}, []string{"crash"}, io.Discard, &stderr) })
 	if code != exitFailed || stderr.String() != "eehelper: internal error: boom second line\n" {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
@@ -83,21 +104,29 @@ func TestBinary(t *testing.T) {
 	if !strings.Contains(string(info), "DefaultGODEBUG=tarinsecurepath=0,zipinsecurepath=0\n") {
 		t.Errorf("the //go:debug lines are not in the binary:\n%s", info)
 	}
+	// The tests don't run as root: every call but version and --help is
+	// refused, SUDO_USER or not, before the config is read.
+	refused := "eehelper: runs only through sudo, as the deploy user\n"
+	if os.Geteuid() == 0 {
+		refused = ""
+	}
 	for _, c := range []struct {
 		args   []string
 		code   int
 		stdout string
+		stderr string
 	}{
-		{[]string{"version"}, exitOK, "version dev\n"},
-		{[]string{"--help"}, exitOK, "usage: eehelper "},
-		{[]string{"version", "extra"}, exitUsage, ""},
-		{[]string{"nope"}, exitUsage, ""},
-		{nil, exitUsage, ""},
+		{[]string{"version"}, exitOK, "version dev\n", ""},
+		{[]string{"--help"}, exitOK, "usage: eehelper ", ""},
+		{[]string{"version", "extra"}, exitUsage, "", "eehelper: version takes 0 arguments, not 1\n"},
+		{[]string{"nope"}, exitUsage, "", refused},
+		{nil, exitUsage, "", refused},
 	} {
 		cmd := exec.Command(bin, c.args...)
-		cmd.Env = append(os.Environ(), "PATH=/nonexistent", "HOME=/nonexistent", "GODEBUG=tarinsecurepath=1", "GOMAXPROCS=1", "GOGC=off", "LC_ALL=tr_TR.UTF-8")
-		var stdout strings.Builder
+		cmd.Env = append(os.Environ(), "PATH=/nonexistent", "HOME=/nonexistent", "GODEBUG=tarinsecurepath=1", "GOMAXPROCS=1", "GOGC=off", "LC_ALL=tr_TR.UTF-8", "SUDO_USER=deploy")
+		var stdout, stderr strings.Builder
 		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
 		err := cmd.Run()
 		code := 0
 		if exit, ok := err.(*exec.ExitError); ok {
@@ -105,8 +134,12 @@ func TestBinary(t *testing.T) {
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		if code != c.code || !strings.HasPrefix(stdout.String(), c.stdout) {
-			t.Errorf("%q: exit %d, stdout %q; want exit %d, stdout from %q", c.args, code, stdout.String(), c.code, c.stdout)
+		if code != c.code || !strings.HasPrefix(stdout.String(), c.stdout) || !strings.HasPrefix(stderr.String(), c.stderr) {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q; want exit %d, stdout from %q, stderr from %q",
+				c.args, code, stdout.String(), stderr.String(), c.code, c.stdout, c.stderr)
+		}
+		if c.stderr == refused && refused != "" && stderr.String() != refused {
+			t.Errorf("%q: stderr %q, want only %q", c.args, stderr.String(), refused)
 		}
 	}
 

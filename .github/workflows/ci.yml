@@ -61,11 +61,20 @@ jobs:
         run: go test -count=1 ./...
         env:
           REQUIRE_MINISIGN: "1"
+      # Every fuzz test in every package, found by name, so a new one runs too.
       - name: Fuzz
         run: |
-          for target in FuzzParseSignature FuzzParsePublicKey; do
-            go test -run='^$' -fuzz="^$target\$" -fuzztime=30s ./internal/minisign
+          pkgs=$(go list ./...)
+          n=0
+          for pkg in $pkgs; do
+            list=$(go test -list '^Fuzz' "$pkg")
+            for target in $(grep '^Fuzz' <<< "$list" || true); do
+              echo "$pkg $target"
+              go test -run='^$' -fuzz="^$target\$" -fuzztime=30s "$pkg"
+              n=$((n + 1))
+            done
           done
+          [ "$n" -gt 0 ] || { echo "no fuzz tests found"; exit 1; }
       # D-8: both builds twice, in two folders, with the same SHA-256.
       - name: Build twice
         run: |

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
+	"github.com/eeploi/eehelper/internal/argtype"
 	"github.com/eeploi/eehelper/internal/buildinfo"
 )
 
@@ -16,8 +16,8 @@ const MaxArgLen = 255
 
 // Arg is one argument a command takes.
 type Arg struct {
-	Name    string         // as the usage shows it: <name>
-	Pattern *regexp.Regexp // made with Pattern: the whole argument must match
+	Name string       // as the usage shows it: <name>
+	Type argtype.Type // what the argument must be
 }
 
 // Command is one thing eehelper does.
@@ -25,7 +25,19 @@ type Command struct {
 	Name    string
 	Args    []Arg
 	Summary string
-	Run     func(stdout io.Writer, args []string) error
+	// D-11: an open command runs for anyone, with no other check and no log.
+	Open bool
+	Run  func(stdout io.Writer, args []string) error
+}
+
+// Gate is what every call passes before its command runs, but --help and an
+// open command (D-12).
+type Gate interface {
+	// Admit checks who calls and reads the config, before the arguments are
+	// checked. Its error is a *Refusal.
+	Admit() error
+	// Record logs the call, after its arguments passed.
+	Record(command string, args []string)
 }
 
 // UsageError is a call with an unknown command or a wrong argument.
@@ -33,12 +45,11 @@ type UsageError struct{ Reason string }
 
 func (e *UsageError) Error() string { return e.Reason }
 
-// Pattern compiles expr so that it must match a whole argument. expr must
-// compile alone first, so a stray ")" can't close the anchored group early.
-func Pattern(expr string) *regexp.Regexp {
-	regexp.MustCompile(expr)
-	return regexp.MustCompile(`^(?:` + expr + `)$`)
-}
+// Refusal is a call refused before its command ran: a caller or a config the
+// checks don't accept.
+type Refusal struct{ Reason string }
+
+func (e *Refusal) Error() string { return e.Reason }
 
 // D-1: a fixed list of commands. Each declares its arguments, and each argument
 // is checked against a strict pattern before the command runs.
@@ -46,6 +57,7 @@ var Commands = []Command{
 	{
 		Name:    "version",
 		Summary: "Print the version, the commit and the Go version.",
+		Open:    true,
 		Run:     version,
 	},
 }
@@ -59,7 +71,11 @@ func version(stdout io.Writer, _ []string) error {
 
 // Run checks args against cmds and runs the command they name. The error goes
 // back to main, which picks the exit code.
-func Run(cmds []Command, args []string, stdout io.Writer) error {
+//
+// D-12: the order. --help and an open command run first, for anyone. Every
+// other call passes the gate, then its arguments are checked, then it is
+// logged, then it runs.
+func Run(cmds []Command, args []string, stdout io.Writer, gate Gate) error {
 	if len(args) > 0 && args[0] == "--help" {
 		if len(args) > 1 {
 			return &UsageError{"--help takes no arguments"}
@@ -67,14 +83,20 @@ func Run(cmds []Command, args []string, stdout io.Writer) error {
 		_, err := io.WriteString(stdout, Usage(cmds))
 		return err
 	}
-	if len(args) == 0 {
-		return &UsageError{"no command given"}
-	}
 	var cmd *Command
 	for i := range cmds {
-		if cmds[i].Name == args[0] {
+		if len(args) > 0 && cmds[i].Name == args[0] {
 			cmd = &cmds[i]
 		}
+	}
+	open := cmd != nil && cmd.Open
+	if !open {
+		if err := gate.Admit(); err != nil {
+			return err
+		}
+	}
+	if len(args) == 0 {
+		return &UsageError{"no command given"}
 	}
 	if cmd == nil {
 		return &UsageError{"unknown command"}
@@ -84,9 +106,12 @@ func Run(cmds []Command, args []string, stdout io.Writer) error {
 		return &UsageError{fmt.Sprintf("%s takes %d arguments, not %d", cmd.Name, len(cmd.Args), len(rest))}
 	}
 	for i, a := range cmd.Args {
-		if len(rest[i]) > MaxArgLen || !a.Pattern.MatchString(rest[i]) {
+		if len(rest[i]) > MaxArgLen || !a.Type.Valid(rest[i]) {
 			return &UsageError{fmt.Sprintf("%s: <%s> is not valid", cmd.Name, a.Name)}
 		}
+	}
+	if !open {
+		gate.Record(cmd.Name, rest)
 	}
 	return cmd.Run(stdout, rest)
 }
@@ -117,4 +142,10 @@ func Usage(cmds []Command) string {
 func IsUsage(err error) bool {
 	var u *UsageError
 	return errors.As(err, &u)
+}
+
+// IsRefused reports whether err is a refusal.
+func IsRefused(err error) bool {
+	var r *Refusal
+	return errors.As(err, &r)
 }

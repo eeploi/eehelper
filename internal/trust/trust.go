@@ -1,0 +1,204 @@
+// Package trust opens the folders and files root may trust, and writes files
+// in them, through os.Root.
+//
+// D-13: root reads only files root alone can change. A trusted folder or file
+// is owned by the effective user, is no link, and is not writable by group or
+// others. The checks run on what was opened, so it can't change between the
+// check and the read.
+package trust
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// Dir is a trusted folder, held open.
+type Dir struct {
+	root *os.Root
+	path string
+	uid  int
+}
+
+// Open opens the folder at path and checks it. uid is who must own it: main
+// passes the effective user.
+func Open(path string, uid int) (*Dir, error) {
+	// A path like "/etc/x/" would make the link check below look through a
+	// link at /etc/x.
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("%q: not an absolute, clean path", path)
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	d := &Dir{root, path, uid}
+	if err := d.checkSelf(); err != nil {
+		root.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return d, nil
+}
+
+// checkSelf checks the folder the Dir holds, and that path names it itself,
+// not through a link.
+func (d *Dir) checkSelf() error {
+	opened, err := d.root.Stat(".")
+	if err != nil {
+		return err
+	}
+	if err := closed(opened, d.uid, true); err != nil {
+		return err
+	}
+	named, err := os.Lstat(d.path)
+	if err != nil {
+		return err
+	}
+	if named.Mode()&fs.ModeSymlink != 0 {
+		return errors.New("is a link")
+	}
+	if !os.SameFile(named, opened) {
+		return errors.New("changed while it was opened")
+	}
+	return nil
+}
+
+// Close closes the folder.
+func (d *Dir) Close() error { return d.root.Close() }
+
+// Open opens the file name in d for reading, and checks it. name is one file
+// name, no path.
+func (d *Dir) Open(name string) (*os.File, error) {
+	if err := fileName(name); err != nil {
+		return nil, err
+	}
+	at := filepath.Join(d.path, name)
+	// Lstat first: a link, a fifo or a device is refused before it is opened.
+	named, err := d.root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := closed(named, d.uid, false); err != nil {
+		return nil, fmt.Errorf("%s: %w", at, err)
+	}
+	f, err := d.root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err == nil {
+		err = closed(opened, d.uid, false)
+	}
+	if err == nil && !os.SameFile(named, opened) {
+		err = errors.New("changed while it was opened")
+	}
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%s: %w", at, err)
+	}
+	return f, nil
+}
+
+// ReadFile reads the file name in d, checked as Open does, and refuses one
+// larger than max bytes.
+func (d *Dir) ReadFile(name string, max int64) ([]byte, error) {
+	f, err := d.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("%s: larger than %d bytes", filepath.Join(d.path, name), max)
+	}
+	return data, nil
+}
+
+// WriteFile replaces the file name in d with data, whole.
+//
+// D-15: a temp file in the same folder, mode set, owned by the effective user,
+// synced, then renamed over the target. A target that is there must be a
+// regular file: a link, a folder or anything else is refused. After a failure
+// no temp file stays.
+func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) {
+	if err := fileName(name); err != nil {
+		return err
+	}
+	at := filepath.Join(d.path, name)
+	if mode&^0o755 != 0 {
+		return fmt.Errorf("%s: mode %#o: only 755 and less", at, mode)
+	}
+	if fi, err := d.root.Lstat(name); err == nil {
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s: not a regular file", at)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var suffix [8]byte
+	rand.Read(suffix[:])
+	tmp := "." + name + ".tmp-" + hex.EncodeToString(suffix[:])
+	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			f.Close()
+			d.root.Remove(tmp)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if err = f.Chmod(mode); err != nil {
+		return err
+	}
+	if err = f.Chown(d.uid, -1); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return d.root.Rename(tmp, name)
+}
+
+// fileName refuses anything but one plain file name.
+func fileName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return fmt.Errorf("%q: not a file name", name)
+	}
+	return nil
+}
+
+// closed checks one folder or file: its type, its owner, and that group and
+// others can't write to it.
+func closed(fi fs.FileInfo, uid int, dir bool) error {
+	switch {
+	case dir && !fi.IsDir():
+		return errors.New("not a folder")
+	case !dir && !fi.Mode().IsRegular():
+		return errors.New("not a regular file")
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int64(st.Uid) != int64(uid) {
+		return errors.New("wrong owner")
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return errors.New("writable by group or others")
+	}
+	return nil
+}

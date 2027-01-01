@@ -12,6 +12,16 @@ Every line that runs as root is public source, and the binary rebuilds to the si
 
 `eehelper version` prints the version, the commit and the Go version it was built from.
 
+## Config
+
+The setup writes `/etc/eehelper/eehelper.conf`, owned by root and not writable by group or others:
+
+```
+DEPLOY_USER=<name>
+```
+
+eehelper runs only through sudo, as that user. `version` and `--help` run for anyone.
+
 ## Build
 
 You need git and Go 1.21 or newer. Go fetches the version that `go.mod` pins.
