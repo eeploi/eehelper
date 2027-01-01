@@ -80,8 +80,9 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-01, PR #1
-- **What:** `bin/build amd64|arm64` builds the binary: the Go of the `toolchain` line, `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, an empty `GOFLAGS` and fixed `-ldflags` with the version from `VERSION` and the commit. No other variable of the caller counts. A tree with changes git doesn't have gets `-dirty` after the commit. CI builds every commit twice, in different folders, and fails when the SHA-256s differ.
+- **What:** `bin/build amd64|arm64` builds the binary: the Go of the `toolchain` line, `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, an empty `GOFLAGS` and fixed `-ldflags` with the version from `VERSION` and the commit. Only `PATH` and `HOME` come from the caller. A tree with changes git doesn't have gets `-dirty` after the commit. CI builds every commit twice, in different folders, and fails when the SHA-256s differ.
 - **Why:** anyone can rebuild a release from its commit and get the signed SHA-256.
+- **Accepted:** `-dirty` catches changes made by accident, not code hidden from git on purpose (a nested repo, a symlink). Whoever runs the build can change it anyway. The check that counts is CI's build of the commit.
 - **Where:** `bin/build`, `go.mod`, `.github/workflows/ci.yml`
 
 ## D-9: CI can only read, and its actions are pinned

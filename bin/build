@@ -37,8 +37,10 @@ out=dist/eehelper-linux-$arch
 mkdir -p dist
 # D-8: one fixed build. The Go of the toolchain line, and only these variables,
 # whatever the caller has set. GOENV=off skips the settings of go env -w, and
-# GOWORK=off a go.work in a folder above.
+# GOWORK=off a go.work in a folder above. GOPROXY and GOSUMDB are set, so a
+# fetched toolchain is checked whatever the local Go's go.env says.
 env -i PATH="$PATH" HOME="$HOME" GOENV=off GOWORK=off GOFLAGS= GOTOOLCHAIN="$toolchain" \
+  GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
   CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT= GOFIPS140=off \
   go build -mod=vendor -trimpath -buildvcs=false \
   -ldflags="-buildid= -X $module/internal/buildinfo.Version=$version -X $module/internal/buildinfo.Commit=$commit" \
