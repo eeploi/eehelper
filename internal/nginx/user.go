@@ -29,12 +29,7 @@ var (
 // User reads who nginx runs as from nginx.conf in the folder dir, through
 // trust: owner is who must own the folder and the file (D-13).
 func User(dir string, owner int) (user, group string, err error) {
-	d, err := trust.Open(dir, owner)
-	if err != nil {
-		return "", "", err
-	}
-	defer d.Close()
-	data, err := d.ReadFile(Conf, MaxConf)
+	data, err := trust.ReadFile(dir, owner, Conf, MaxConf)
 	if err != nil {
 		return "", "", err
 	}

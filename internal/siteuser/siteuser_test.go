@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/eeploi/eehelper/internal/accounts"
+	"github.com/eeploi/eehelper/internal/nginx"
 	"github.com/eeploi/eehelper/internal/program/programtest"
 	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/sites"
@@ -54,7 +55,7 @@ func newServer(t *testing.T) *server {
 	}
 	s.write(filepath.Join(s.sys.Etc, accounts.Passwd), basePasswd)
 	s.write(filepath.Join(s.sys.Etc, accounts.Group), baseGroup)
-	s.write(filepath.Join(s.sys.Nginx, "nginx.conf"), "worker_processes auto;\n")
+	s.write(filepath.Join(s.sys.Nginx, nginx.Conf), "worker_processes auto;\n")
 	s.write(filepath.Join(s.sys.ProcFS, "protected_hardlinks"), "1\n")
 	s.write(s.sys.Setfacl, "")
 	return s
@@ -91,7 +92,7 @@ func (s *server) appendTo(path, text string) {
 
 // listDir is the site list folder, and homes the folder of homes.
 func (s *server) listDir() string { return filepath.Join(s.sys.Config, sites.Folder) }
-func (s *server) homes() string   { return filepath.Join(s.sys.Srv, "sites") }
+func (s *server) homes() string   { return filepath.Join(s.sys.Srv, filepath.Base(sites.HomeRoot)) }
 
 // addUser adds a Linux user like useradd makes one: its own group and its
 // home. It returns the id it gave.
@@ -100,7 +101,7 @@ func (s *server) addUser(user string) int {
 	id := s.nextID
 	s.nextID++
 	n := strconv.Itoa(id)
-	s.appendTo(filepath.Join(s.sys.Etc, accounts.Passwd), user+":x:"+n+":"+n+"::/srv/sites/"+user+":/usr/sbin/nologin\n")
+	s.appendTo(filepath.Join(s.sys.Etc, accounts.Passwd), user+":x:"+n+":"+n+"::"+sites.Home(user)+":/usr/sbin/nologin\n")
 	s.appendTo(filepath.Join(s.sys.Etc, accounts.Group), user+":x:"+n+":\n")
 	s.mkdir(filepath.Join(s.homes(), user))
 	return id
@@ -133,7 +134,7 @@ func exists(path string) bool {
 
 func TestCheckName(t *testing.T) {
 	s := newServer(t)
-	s.write(filepath.Join(s.sys.Nginx, "nginx.conf"), "user web_srv web_grp;\n")
+	s.write(filepath.Join(s.sys.Nginx, nginx.Conf), "user web_srv web_grp;\n")
 	s.deploy = "deploy_bot"
 	for _, user := range []string{"shop_example", "a_", "docker_shop", "www_data"} {
 		if _, err := checkName(s.env(), user); err != nil {
@@ -155,12 +156,12 @@ func TestCheckNameNginx(t *testing.T) {
 		t.Fatalf("got %q, %v", user, err)
 	}
 	for _, conf := range []string{"user root;\n", "user www-data root;\n", "user a;\nuser b;\n", "user\n"} {
-		s.write(filepath.Join(s.sys.Nginx, "nginx.conf"), conf)
+		s.write(filepath.Join(s.sys.Nginx, nginx.Conf), conf)
 		if _, err := checkName(s.env(), "shop_example"); !isRefusal(err) {
 			t.Errorf("%q: got %v, want a refusal", conf, err)
 		}
 	}
-	os.Remove(filepath.Join(s.sys.Nginx, "nginx.conf"))
+	os.Remove(filepath.Join(s.sys.Nginx, nginx.Conf))
 	if _, err := checkName(s.env(), "shop_example"); !isRefusal(err) {
 		t.Errorf("no nginx.conf: got %v, want a refusal", err)
 	}

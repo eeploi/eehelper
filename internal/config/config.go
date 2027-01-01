@@ -31,15 +31,7 @@ type Config struct {
 // the file: owner is who must own both (D-13).
 func Load(dir string, owner int) (Config, error) {
 	path := filepath.Join(dir, File)
-	d, err := trust.Open(dir, owner)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return Config{}, fmt.Errorf("no config: %s", path)
-		}
-		return Config{}, fmt.Errorf("untrusted config: %w", err)
-	}
-	defer d.Close()
-	data, err := d.ReadFile(File, MaxSize)
+	data, err := trust.ReadFile(dir, owner, File, MaxSize)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return Config{}, fmt.Errorf("no config: %s", path)

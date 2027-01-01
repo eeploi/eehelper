@@ -65,6 +65,21 @@ func TestNewRefusesStrayParen(t *testing.T) {
 	New(`[a-z]+)|(?:.*`, 10)
 }
 
+// TestNewRefusesACapOver255: no type takes an argument longer than MaxLen.
+func TestNewRefusesACapOver255(t *testing.T) {
+	for _, max := range []int{0, MaxLen + 1} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("New took max %d", max)
+				}
+			}()
+			New(`a`, max)
+		}()
+	}
+	New(`a`, MaxLen)
+}
+
 func TestNewAnchorsEveryBranch(t *testing.T) {
 	typ := New(`a|b`, 10)
 	for _, s := range []string{"xa", "ax", "bx", "xb"} {

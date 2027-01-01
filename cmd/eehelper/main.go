@@ -17,11 +17,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/eeploi/eehelper/internal/cli"
-	"github.com/eeploi/eehelper/internal/config"
 	"github.com/eeploi/eehelper/internal/environ"
 	"github.com/eeploi/eehelper/internal/gate"
 	"github.com/eeploi/eehelper/internal/limits"
 	"github.com/eeploi/eehelper/internal/program"
+	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/siteuser"
 )
 
@@ -38,7 +38,7 @@ func main() {
 		// the log. Then the environment is cleared, before anything else runs.
 		sudoUser := os.Getenv("SUDO_USER")
 		if err := environ.Reset(); err != nil {
-			fmt.Fprintf(os.Stderr, "eehelper: %s\n", oneLine(err.Error()))
+			printError(os.Stderr, err)
 			return exitFailed
 		}
 		// D-4: a closed stdout or stderr gives a write error, not a SIGPIPE that
@@ -48,11 +48,12 @@ func main() {
 		// D-18: the real values, the checks' only inputs, and the real runner
 		// for the programs a command starts.
 		euid := os.Geteuid()
+		sys := siteuser.Real(euid)
 		g := &gate.Gate{
 			EUID:        euid,
-			ConfigOwner: euid,
+			ConfigOwner: sys.UID,
 			SudoUser:    sudoUser,
-			ConfigDir:   config.Dir,
+			ConfigDir:   sys.Config,
 			Log:         gate.Syslog{},
 			Limits:      limits.Set,
 		}
@@ -61,7 +62,7 @@ func main() {
 			Stdout:   os.Stdout,
 			Stderr:   os.Stderr,
 			Programs: program.Exec{},
-			System:   siteuser.Real(euid),
+			System:   sys,
 		}
 		return run(cli.Commands, g, env, os.Args[1:], os.Stderr)
 	}))
@@ -71,20 +72,25 @@ func main() {
 // exit code picked.
 func run(cmds []cli.Command, g cli.Gate, env cli.Env, args []string, stderr io.Writer) int {
 	err := cli.Run(cmds, args, env, g)
-	switch {
-	case err == nil:
+	if err == nil {
 		return exitOK
+	}
+	printError(stderr, err)
+	switch {
 	case cli.IsUsage(err):
-		fmt.Fprintf(stderr, "eehelper: %s\n%s", oneLine(err.Error()), cli.Usage(cmds))
+		fmt.Fprint(stderr, cli.Usage(cmds))
 		return exitUsage
 	// D-4: a refusal is one line with the reason, no usage: nothing ran.
-	case cli.IsRefused(err):
-		fmt.Fprintf(stderr, "eehelper: %s\n", oneLine(err.Error()))
+	case refusal.Is(err):
 		return exitUsage
 	default:
-		fmt.Fprintf(stderr, "eehelper: %s\n", oneLine(err.Error()))
 		return exitFailed
 	}
+}
+
+// printError prints err on stderr, as one line.
+func printError(stderr io.Writer, err error) {
+	fmt.Fprintf(stderr, "eehelper: %s\n", oneLine(err.Error()))
 }
 
 // guard catches a panic: one line on stderr, exit 1.

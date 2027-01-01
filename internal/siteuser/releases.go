@@ -25,12 +25,7 @@ func ReleasesOwn(env Env, user string) error {
 		return err
 	}
 	sys := env.System
-	proc, err := trust.Open(sys.ProcFS, sys.UID)
-	if err != nil {
-		return refuse(err)
-	}
-	on, err := proc.ReadFile("protected_hardlinks", 16)
-	proc.Close()
+	on, err := trust.ReadFile(sys.ProcFS, sys.UID, "protected_hardlinks", 16)
 	if err != nil {
 		return refuse(err)
 	}

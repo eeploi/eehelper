@@ -149,28 +149,32 @@ func TestPathNotAbsolute(t *testing.T) {
 	}
 }
 
-// TestTimeLimit: a program that hangs is killed at the time limit, and so is
-// the child in its process group.
+// TestTimeLimit: a program that hangs is killed at its time limit, and so is
+// the child in its process group, also in a session of its own.
 func TestTimeLimit(t *testing.T) {
-	p := self(t, "group")
-	start := time.Now()
-	out, err := Exec{Timeout: 500 * time.Millisecond, WaitDelay: time.Second}.Run(p)
-	if took := time.Since(start); took > 10*time.Second {
-		t.Fatalf("took %s", took)
-	}
-	if err == nil || err.Error() != p.Path+": stopped at the time limit of 500ms" {
-		t.Fatalf("got %v", err)
-	}
-	pid := childPid(t, out)
-	for i := 0; ; i++ {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			break
+	for _, session := range []bool{false, true} {
+		p := self(t, "group")
+		p.Timeout = 500 * time.Millisecond
+		p.NewSession = session
+		start := time.Now()
+		out, err := Exec{WaitDelay: time.Second}.Run(p)
+		if took := time.Since(start); took > 10*time.Second {
+			t.Fatalf("new session %v: took %s", session, took)
 		}
-		if i == 50 {
-			syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("the child %d lives on", pid)
+		if err == nil || err.Error() != p.Path+": stopped at the time limit of 500ms" {
+			t.Fatalf("new session %v: got %v", session, err)
 		}
-		time.Sleep(100 * time.Millisecond)
+		pid := childPid(t, out)
+		for i := 0; ; i++ {
+			if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+				break
+			}
+			if i == 50 {
+				syscall.Kill(pid, syscall.SIGKILL)
+				t.Fatalf("new session %v: the child %d lives on", session, pid)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 }
 
@@ -314,20 +318,6 @@ func TestStdoutWithoutStderr(t *testing.T) {
 	}
 }
 
-// TestProgramTimeout: a program's own time limit counts over the runner's.
-func TestProgramTimeout(t *testing.T) {
-	p := self(t, "hang")
-	p.Timeout = 300 * time.Millisecond
-	start := time.Now()
-	_, err := Exec{Timeout: time.Hour}.Run(p)
-	if took := time.Since(start); took > 10*time.Second {
-		t.Fatalf("took %s", took)
-	}
-	if err == nil || err.Error() != p.Path+": stopped at the time limit of 300ms" {
-		t.Fatalf("got %v", err)
-	}
-}
-
 // TestNewSession: the program leads a session of its own, and its process
 // group. Without the option it leads only its process group.
 func TestNewSession(t *testing.T) {
@@ -345,27 +335,5 @@ func TestNewSession(t *testing.T) {
 		if pgid != pid || (sid == pid) != session {
 			t.Errorf("new session %v: pid %d, pgid %d, sid %d", session, pid, pgid, sid)
 		}
-	}
-}
-
-// TestNewSessionTimeLimit: the time limit kills a child of a program in a
-// session of its own too.
-func TestNewSessionTimeLimit(t *testing.T) {
-	p := self(t, "group")
-	p.NewSession = true
-	out, err := Exec{Timeout: 500 * time.Millisecond, WaitDelay: time.Second}.Run(p)
-	if err == nil || err.Error() != p.Path+": stopped at the time limit of 500ms" {
-		t.Fatalf("got %v", err)
-	}
-	pid := childPid(t, out)
-	for i := 0; ; i++ {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			break
-		}
-		if i == 50 {
-			syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("the child %d lives on", pid)
-		}
-		time.Sleep(100 * time.Millisecond)
 	}
 }

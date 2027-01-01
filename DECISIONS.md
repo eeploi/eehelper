@@ -24,7 +24,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2027-01-01, PR #1. From the bash helper, D-1.
 - **What:** eehelper has a fixed list of commands. Each command declares its arguments. Each argument must match its pattern as a whole and is at most 255 bytes. An unknown command, a wrong number of arguments or an argument that doesn't match prints the usage and exits 64. The command never runs.
 - **Why:** every line that runs as root can be read here. The caller gets only what the list allows.
-- **Where:** `internal/cli/cli.go`
+- **Where:** `internal/cli/cli.go`, `internal/argtype/argtype.go`
 
 ## D-2: A fixed environment
 
@@ -65,7 +65,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2027-01-01, PR #1
 - **What:** signatures are checked by our own code in `internal/minisign`, about 100 lines, not by the minisign tool or a library. The only modules are `golang.org/x/crypto` (BLAKE2b) and `golang.org/x/sys`, which BLAKE2b uses. Both are from the Go team and vendored. CI checks that `vendor/` is exactly what `go.sum` names. Any other module needs a decision first.
 - **Why:** no tool output to parse, and little outside code to audit. Vendoring puts every line that is built in this repo.
-- **Where:** `go.mod`, `internal/minisign/minisign.go`, `.github/workflows/ci.yml`
+- **Where:** `go.mod`, `internal/minisign/minisign.go`, `.github/workflows/ci.yml`, `internal/repo/imports_test.go`
 
 ## D-7: Prehashed signatures only
 
@@ -174,7 +174,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** a command starts a program only through `internal/program`. It gives an absolute, clean path and a fixed list of arguments, with no shell. The program gets the environment of D-2, starts in `/` and has no stdin, unless the command passes one. Its stdout and stderr come back together, in order, at most 1 MiB. More stops the program, and the call fails. After 60 seconds the program and its process group are killed. When it has ended, its output may stay open 5 seconds at most (`WaitDelay`); then the call fails. A failure names the program and how it ended. A command may pass options, each changing only what it names: a folder it holds open to start in, its own stdout and stderr to get the output straight and uncapped, another time limit, and a session of its own. The child changes to the open folder through `/proc/self/fd/<n>`, never through the folder's path. A session of its own is also a process group of its own, so the time limit still kills the group.
 - **Why:** one place shows what root starts, and how. A shell would read its own files and split the arguments again. A program that hangs, prints without end or leaves a child holding its output can't hang the call.
 - **Accepted:** only the time limit kills the process group, and a child that left the group survives it. A child still running when the program ended on its own runs on. The programs are fixed in the code, so the caller can't pick one that leaves a child. A program whose output stayed open counts as failed, even when it exited 0.
-- **Where:** `internal/program/program.go`
+- **Where:** `internal/program/program.go`, `internal/repo/imports_test.go`
 
 ## D-20: nginx-test and nginx-reload
 

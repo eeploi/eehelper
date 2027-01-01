@@ -13,6 +13,7 @@ import (
 	"github.com/eeploi/eehelper/internal/cli"
 	"github.com/eeploi/eehelper/internal/program"
 	"github.com/eeploi/eehelper/internal/program/programtest"
+	"github.com/eeploi/eehelper/internal/refusal"
 )
 
 var testCommands = []cli.Command{
@@ -30,7 +31,7 @@ type testGate struct {
 
 func (g testGate) Admit() error {
 	if g.refuse != "" {
-		return &cli.Refusal{Reason: g.refuse}
+		return &refusal.Error{Reason: g.refuse}
 	}
 	return nil
 }
