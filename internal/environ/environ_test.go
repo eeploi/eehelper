@@ -68,6 +68,8 @@ func TestResetSetsUmask(t *testing.T) {
 }
 
 func TestResetRestoresRuntimeSettings(t *testing.T) {
+	// Without GOMAXPROCS set, the test started with the default.
+	procs, procsSet := runtime.GOMAXPROCS(0), os.Getenv("GOMAXPROCS") != ""
 	restore(t)
 	debug.SetGCPercent(-1)
 	debug.SetMemoryLimit(1 << 20)
@@ -81,8 +83,8 @@ func TestResetRestoresRuntimeSettings(t *testing.T) {
 	if got := debug.SetMemoryLimit(-1); got != math.MaxInt64 {
 		t.Errorf("memory limit %d, want none", got)
 	}
-	if runtime.NumCPU() > 1 && runtime.GOMAXPROCS(0) == 1 {
-		t.Errorf("GOMAXPROCS stayed 1")
+	if got := runtime.GOMAXPROCS(0); !procsSet && got != procs {
+		t.Errorf("GOMAXPROCS %d, want the default %d", got, procs)
 	}
 }
 

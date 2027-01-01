@@ -22,7 +22,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-01, PR #1. From the bash helper, D-1.
-- **What:** eehelper has a fixed list of commands. Each command declares its arguments. Each argument must match its pattern as a whole and is at most 255 bytes. An unknown command, a wrong number of arguments or an argument that doesn't match prints the usage and exits 64, before anything runs.
+- **What:** eehelper has a fixed list of commands. Each command declares its arguments. Each argument must match its pattern as a whole and is at most 255 bytes. An unknown command, a wrong number of arguments or an argument that doesn't match prints the usage and exits 64. The command never runs.
 - **Why:** every line that runs as root can be read here. The caller gets only what the list allows.
 - **Where:** `internal/cli/cli.go`
 
