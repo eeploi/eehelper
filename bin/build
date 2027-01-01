@@ -1,0 +1,32 @@
+#!/bin/bash
+# bin/build amd64|arm64: builds eehelper for Linux on that CPU into dist/ and
+# prints its SHA-256. Needs git and Go 1.21 or newer: Go fetches the pinned one.
+set -euo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+
+usage() { echo "usage: bin/build amd64|arm64" >&2; exit 64; }
+[ $# -eq 1 ] || usage
+case $1 in amd64 | arm64) arch=$1 ;; *) usage ;; esac
+
+fail() { echo "bin/build: $1" >&2; exit 1; }
+module=$(sed -n 's/^module \([^ ]*\)$/\1/p' go.mod)
+toolchain=$(sed -n 's/^toolchain \(go[0-9][0-9.]*\)$/\1/p' go.mod)
+[ -n "$module" ] && [ -n "$toolchain" ] || fail "go.mod has no module or toolchain line"
+version=$(cat VERSION)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION is not x.y.z"
+commit=$(git rev-parse HEAD)
+# Changes git doesn't have: the commit says so, so the build can't pass for the commit.
+[ -z "$(git status --porcelain)" ] || commit=$commit-dirty
+
+out=dist/eehelper-linux-$arch
+mkdir -p dist
+# D-8: one fixed build. The Go of the toolchain line, and only these variables,
+# whatever the caller has set. GOENV=off skips the settings of go env -w.
+env -i PATH="$PATH" HOME="$HOME" GOENV=off GOFLAGS= GOTOOLCHAIN="$toolchain" \
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT= GOFIPS140=off \
+  go build -mod=vendor -trimpath -buildvcs=false \
+  -ldflags="-buildid= -X $module/internal/buildinfo.Version=$version -X $module/internal/buildinfo.Commit=$commit" \
+  -o "$out" ./cmd/eehelper
+
+if command -v sha256sum > /dev/null; then sha256sum "$out"; else shasum -a 256 "$out"; fi

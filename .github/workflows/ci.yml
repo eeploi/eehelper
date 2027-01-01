@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# D-9: the token can only read, and every action is pinned by commit SHA.
+permissions:
+  contents: read
+
+# A new push on a pull request cancels its older run. Each run on main keeps its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    name: go (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the toolchain line
+        id: toolchain
+        run: echo "go=$(sed -n 's/^toolchain go\([0-9.]*\)$/\1/p' go.mod)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.go }}
+          cache: false
+      - name: Use exactly that Go
+        run: |
+          echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+          [ "$(GOTOOLCHAIN=local go env GOVERSION)" = "go${{ steps.toolchain.outputs.go }}" ]
+      - name: Install minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: gofmt
+        run: |
+          files=$(gofmt -l cmd internal)
+          [ -z "$files" ] || { echo "not formatted with gofmt:"; echo "$files"; exit 1; }
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -count=1 ./...
+        env:
+          REQUIRE_MINISIGN: "1"
+      - name: Fuzz
+        run: |
+          for target in FuzzParseSignature FuzzParsePublicKey; do
+            go test -run='^$' -fuzz="^$target\$" -fuzztime=30s ./internal/minisign
+          done
+      # D-8: both builds twice, in two folders, with the same SHA-256.
+      - name: Build twice
+        run: |
+          copy="$RUNNER_TEMP/copy"
+          cp -R . "$copy"
+          for arch in amd64 arm64; do
+            a=$(bin/build "$arch" | cut -d ' ' -f 1)
+            b=$(cd "$copy" && bin/build "$arch" | cut -d ' ' -f 1)
+            echo "linux/$arch $a"
+            echo "- linux/$arch on $ARCH: \`$a\`" >> "$GITHUB_STEP_SUMMARY"
+            [ "$a" = "$b" ] || { echo "linux/$arch differs between the two folders: $b"; exit 1; }
+          done
+      - name: Run eehelper version
+        run: |
+          out=$(dist/eehelper-linux-"$ARCH" version)
+          echo "$out"
+          [ "$(sed -n 2p <<< "$out")" = "commit $(git rev-parse HEAD)" ]
+          dist/eehelper-linux-"$ARCH" --help
+
+  govulncheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the toolchain line
+        id: toolchain
+        run: echo "go=$(sed -n 's/^toolchain go\([0-9.]*\)$/\1/p' go.mod)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.go }}
+          cache: false
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        env:
+          GOTOOLCHAIN: local
+      - name: shellcheck
+        run: shellcheck bin/build
+
+  # D-9: the one check to require. It passes only when every job above passed.
+  test:
+    needs: [go, govulncheck]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
