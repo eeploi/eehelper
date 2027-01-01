@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/eeploi/eehelper/internal/cli"
 )
@@ -107,5 +108,12 @@ func TestBinary(t *testing.T) {
 		if code != c.code || !strings.HasPrefix(stdout.String(), c.stdout) {
 			t.Errorf("%q: exit %d, stdout %q; want exit %d, stdout from %q", c.args, code, stdout.String(), c.code, c.stdout)
 		}
+	}
+}
+
+func TestOneLineCutsWholeCharacters(t *testing.T) {
+	got := oneLine(strings.Repeat("a", 499) + "é" + strings.Repeat("b", 10))
+	if !utf8.ValidString(got) || got != strings.Repeat("a", 499)+"…" {
+		t.Fatalf("got %q", got)
 	}
 }

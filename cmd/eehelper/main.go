@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/eeploi/eehelper/internal/cli"
 	"github.com/eeploi/eehelper/internal/environ"
@@ -71,7 +72,12 @@ func oneLine(s string) string {
 		return r
 	}, s)
 	if len(s) > 500 {
-		s = s[:500] + "…"
+		// Cut before a whole character, never inside one.
+		n := 500
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		s = s[:n] + "…"
 	}
 	return s
 }
