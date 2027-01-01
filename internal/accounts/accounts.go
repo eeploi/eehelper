@@ -112,7 +112,7 @@ func ParsePasswd(data []byte) ([]User, error) {
 
 // ParseGroup reads /etc/group: name:password:gid:member,member.
 //
-// D-22: strict, as ParsePasswd.
+// D-22: strict, as ParsePasswd. Each member is a name with no space.
 func ParseGroup(data []byte) ([]GroupEntry, error) {
 	var groups []GroupEntry
 	seen := map[string]bool{}
@@ -128,6 +128,13 @@ func ParseGroup(data []byte) ([]GroupEntry, error) {
 		var members []string
 		if f[3] != "" {
 			members = strings.Split(f[3], ",")
+		}
+		// D-22: glibc skips space before a member. A member with space
+		// in it, or an empty one, is refused, so a member is never missed.
+		for _, m := range members {
+			if m == "" || strings.ContainsFunc(m, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+				return fmt.Errorf("line %d: member %q is not a name", no, m)
+			}
 		}
 		groups = append(groups, GroupEntry{Name: f[0], GID: gid, Members: members})
 		return nil

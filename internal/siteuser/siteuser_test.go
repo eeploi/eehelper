@@ -187,6 +187,9 @@ func TestCheckAccount(t *testing.T) {
 		{"a group that is not its own", "shop_example:x:1001:1000::/srv/sites/shop_example:/usr/sbin/nologin\n", ownGroup, false},
 		{"in sudo", own, ownGroup + "admins:x:1002:deploy,shop_example\n", false},
 		{"a group with its gid", own, ownGroup + "shop_other:x:1001:\n", false},
+		{"the deploy user's uid", "shop_example:x:1000:1001::/srv/sites/shop_example:/usr/sbin/nologin\n", ownGroup, false},
+		{"another user's uid", own + "shop_other:x:1001:1002::/srv/sites/shop_other:/usr/sbin/nologin\n", ownGroup + "shop_other:x:1002:\n", false},
+		{"its group another user's", own + "shop_other:x:1002:1001::/srv/sites/shop_other:/usr/sbin/nologin\n", ownGroup, false},
 	} {
 		a, err := accounts.Accounts{}, error(nil)
 		a.Users, err = accounts.ParsePasswd([]byte(basePasswd + c.passwd))

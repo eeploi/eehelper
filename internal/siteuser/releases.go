@@ -13,9 +13,9 @@ import (
 //
 // D-25: only with the kernel's hard link protection on. The site folder and
 // its releases folder are real folders. find runs in the site folder that
-// was checked, held open, and changes only folders and single-link files
-// that root or the deploy user owns. A link is changed itself, never
-// followed.
+// was checked, held open, and changes only folders, and single-link files
+// and links, that root or the deploy user owns. A link is changed itself,
+// never followed.
 func ReleasesOwn(env Env, user string) error {
 	s, err := siteUser(env, user)
 	if err != nil {
@@ -71,7 +71,7 @@ func ReleasesOwn(env Env, user string) error {
 		Path: find,
 		Args: []string{"releases", "-depth",
 			"(", "-user", "root", "-o", "-user", env.DeployUser, ")",
-			"(", "-type", "d", "-o", "-links", "1", ")",
+			"(", "-type", "d", "-o", "-links", "1", "(", "-type", "f", "-o", "-type", "l", ")", ")",
 			"-execdir", chown, "-h", user + ":", "--", "{}", "+"},
 		Dir: dir,
 	})

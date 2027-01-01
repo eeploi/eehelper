@@ -13,7 +13,7 @@ import (
 
 var wantFind = []string{"releases", "-depth",
 	"(", "-user", "root", "-o", "-user", "deploy", ")",
-	"(", "-type", "d", "-o", "-links", "1", ")",
+	"(", "-type", "d", "-o", "-links", "1", "(", "-type", "f", "-o", "-type", "l", ")", ")",
 	"-execdir", "/usr/bin/chown", "-h", "shop_example:", "--", "{}", "+"}
 
 // withSite makes shop_example, its site folder and its releases folder.

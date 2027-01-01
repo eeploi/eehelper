@@ -76,11 +76,16 @@ func TestPasswdRefused(t *testing.T) {
 
 func TestGroupRefused(t *testing.T) {
 	for name, line := range map[string]string{
-		"three fields":     "a:x:1",
-		"five fields":      "a:x:1::",
-		"no name":          ":x:1:",
-		"gid not a number": "a:x:x:",
-		"a name twice":     "sudo:x:1000:",
+		"three fields":            "a:x:1",
+		"five fields":             "a:x:1::",
+		"no name":                 ":x:1:",
+		"gid not a number":        "a:x:x:",
+		"a member after a space":  "admins:x:1100:deploy, shop_example",
+		"a member with a tab":     "admins:x:1100:deploy,\tshop_example",
+		"a member before a space": "admins:x:1100:shop_example ,deploy",
+		"an empty member":         "admins:x:1100:deploy,,shop_example",
+		"a trailing comma":        "admins:x:1100:deploy,",
+		"a name twice":            "sudo:x:1000:",
 	} {
 		if _, err := ParseGroup([]byte(group + line + "\n")); err == nil {
 			t.Errorf("%s: took %q", name, line)

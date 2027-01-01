@@ -30,10 +30,18 @@ func FuzzParseGroup(f *testing.F) {
 	f.Add([]byte(group))
 	f.Add([]byte("a:x:1:b,c\n"))
 	f.Add([]byte("a:x:1\n"))
+	f.Add([]byte("a:x:1:b, c\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		groups, err := ParseGroup(data)
 		if err != nil {
 			return
+		}
+		for _, g := range groups {
+			for _, m := range g.Members {
+				if m == "" || strings.ContainsAny(m, " \t\r\v\f,:\n") {
+					t.Fatalf("took %q with the member %q", data, m)
+				}
+			}
 		}
 		check(t, data, 4, len(groups), func(i int) (string, []string) {
 			g := groups[i]
