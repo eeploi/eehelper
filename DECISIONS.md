@@ -173,7 +173,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2027-01-01, PR #3
 - **What:** a command starts a program only through `internal/program`. It gives an absolute, clean path and a fixed list of arguments, with no shell. The program gets the environment of D-2, starts in `/` and has no stdin, unless the command passes one. Its stdout and stderr come back together, in order, at most 1 MiB. More stops the program, and the call fails. After 60 seconds the program and its process group are killed. When it has ended, its output may stay open 5 seconds at most (`WaitDelay`); then the call fails. A failure names the program and how it ended.
 - **Why:** one place shows what root starts, and how. A shell would read its own files and split the arguments again. A program that hangs, prints without end or leaves a child holding its output can't hang the call.
-- **Accepted:** a child that leaves the process group, such as a daemon, is not killed with it. A program whose output stayed open counts as failed, even when it exited 0.
+- **Accepted:** only the time limit kills the process group, and a child that left the group survives it. A child still running when the program ended on its own runs on. The programs are fixed in the code, so the caller can't pick one that leaves a child. A program whose output stayed open counts as failed, even when it exited 0.
 - **Where:** `internal/program/program.go`
 
 ## D-20: nginx-test and nginx-reload
