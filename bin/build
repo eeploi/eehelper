@@ -4,6 +4,9 @@
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
+# git's own variables (GIT_DIR, GIT_INDEX_FILE, …) could point git at another
+# repo or index than the tree Go builds.
+for v in $(git rev-parse --local-env-vars); do unset "$v"; done
 
 usage() { echo "usage: bin/build amd64|arm64" >&2; exit 64; }
 [ $# -eq 1 ] || usage
