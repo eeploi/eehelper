@@ -29,11 +29,10 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-2: A fixed environment
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #1; `SUDO_USER` in PR #2. From the bash helper, D-3.
-- **What:** the first thing `main` does is read `SUDO_USER`, kept only for the caller check and the log (D-12, D-16). Then it clears the environment. Then it sets `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `HOME=/root`, `TMPDIR=/tmp`, `LC_ALL=C` and the umask `022`, and it moves to `/`. Nothing else is kept.
-- **Why:** nothing the caller sets in its environment changes what root runs.
-- **Accepted:** the caller's resource limits (`ulimit`) still count, because sudo keeps most of them. To settle before the first command that changes the server.
-- **Where:** `internal/environ/environ.go`, `cmd/eehelper/main.go`
+- **Decided:** 2027-01-01, PR #1; `SUDO_USER` in PR #2; resource limits in PR #3. From the bash helper, D-3.
+- **What:** the first thing `main` does is read `SUDO_USER`, kept only for the caller check and the log (D-12, D-16). Then it clears the environment. Then it sets `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `HOME=/root`, `TMPDIR=/tmp`, `LC_ALL=C` and the umask `022`, and it moves to `/`. Nothing else is kept. After the checks (D-12), every resource limit gets a fixed value, before the log line and the command. The programs a command starts get the same. The values are what Linux and systemd give a service: `core` 0, so no core files; `stack` 8 MiB soft, no hard limit; `nofile` 1024 soft, 524288 hard; `memlock` 8 MiB; `msgqueue` 819200 bytes; `nice` and `rtprio` 0. All others are unlimited: `cpu`, `fsize`, `data`, `rss`, `nproc`, `as`, `locks`, `sigpending`, `rttime`. If one can't be set, the command doesn't run: exit 1. CI runs the limits test as root.
+- **Why:** nothing the caller sets in its environment changes what root runs. sudo keeps most of the caller's limits. A low one could stop a command halfway, or keep its log line out. `nproc` and `sigpending` are unlimited because Linux works out their defaults from memory, and root isn't held to `nproc`.
+- **Where:** `internal/environ/environ.go`, `cmd/eehelper/main.go`, `internal/limits/limits_linux.go`, `internal/gate/gate.go`, `.github/workflows/ci.yml`
 
 ## D-3: The Go runtime's settings are fixed in the source
 
@@ -113,7 +112,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-01, PR #2. From the bash helper, D-2 and D-48.
-- **What:** every other call passes these steps, in this order. A caller that isn't root is refused: "runs only through sudo, as the deploy user". Only then is the config read (D-13, D-14); a missing one is refused. `SUDO_USER` must be the config's `DEPLOY_USER`, so root without sudo is refused too. Then the arguments are checked (D-1). Then the call is logged (D-16), and the command runs. A refusal exits 64 (D-4).
+- **What:** every other call passes these steps, in this order. A caller that isn't root is refused: "runs only through sudo, as the deploy user". Only then is the config read (D-13, D-14); a missing one is refused. `SUDO_USER` must be the config's `DEPLOY_USER`, so root without sudo is refused too. Then the arguments are checked (D-1). Then the resource limits are set (D-2). Then the call is logged (D-16), and the command runs. A refusal exits 64 (D-4).
 - **Why:** one caller, one sudo rule. A caller that isn't root never came through the sudo rule.
 - **Accepted:** the check trusts `SUDO_USER`. The sudo rule keeps sudo's default `env_reset` and lets the caller set no variable, so the caller can't change it. A rule that did would let any name through.
 - **Where:** `internal/cli/cli.go`, `internal/gate/gate.go`
@@ -163,7 +162,24 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-18: The checks take their inputs as values
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #2
-- **What:** the binary has no test or dry-run switch. The checks take the effective user, the config's owner, `SUDO_USER`, the config folder and the log as values. `main` passes the real ones; the config's owner is the effective user. Tests pass their own.
+- **Decided:** 2027-01-01, PR #2; the runner in PR #3
+- **What:** the binary has no test or dry-run switch. The checks take the effective user, the config's owner, `SUDO_USER`, the config folder, the log and the resource limits as values. A command gets the runner for its programs (D-19) the same way. `main` passes the real ones; the config's owner is the effective user. Tests pass their own, and see what would run without running it.
 - **Why:** nothing a caller sets can switch a check off. The bash helper read its dry run from the environment (its D-12), which `main` now clears (D-2).
-- **Where:** `internal/gate/gate.go`, `cmd/eehelper/main.go`
+- **Where:** `internal/gate/gate.go`, `cmd/eehelper/main.go`, `internal/cli/cli.go`
+
+## D-19: Programs run one way
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #3
+- **What:** a command starts a program only through `internal/program`. It gives an absolute, clean path and a fixed list of arguments, with no shell. The program gets the environment of D-2, starts in `/` and has no stdin, unless the command passes one. Its stdout and stderr come back together, in order, at most 1 MiB. More stops the program, and the call fails. After 60 seconds the program and its process group are killed. When it has ended, its output may stay open 5 seconds at most (`WaitDelay`); then the call fails. A failure names the program and how it ended.
+- **Why:** one place shows what root starts, and how. A shell would read its own files and split the arguments again. A program that hangs, prints without end or leaves a child holding its output can't hang the call.
+- **Accepted:** only the time limit kills the process group, and a child that left the group survives it. A child still running when the program ended on its own runs on. The programs are fixed in the code, so the caller can't pick one that leaves a child. A program whose output stayed open counts as failed, even when it exited 0.
+- **Where:** `internal/program/program.go`
+
+## D-20: nginx-test and nginx-reload
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #3. From the bash helper's `nginx-test` and `nginx-reload`.
+- **What:** `nginx-test` runs `/usr/sbin/nginx -t`. `nginx-reload` runs `/usr/bin/systemctl reload nginx`. Both take no argument. Both print what the program printed, on stdout, also when it fails. A program that fails gives exit 1.
+- **Why:** `nginx -t` is the gate before every reload. systemd runs nginx, so the reload goes through it. The bash helper called `service`, a shell script around `systemctl`.
+- **Where:** `internal/nginx/nginx.go`

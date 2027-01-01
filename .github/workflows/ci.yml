@@ -61,6 +61,13 @@ jobs:
         run: go test -count=1 ./...
         env:
           REQUIRE_MINISIGN: "1"
+      # D-2: the limits test raises hard limits, which only root may do. The
+      # test binary is built as the runner user and run as root; -root makes
+      # a skip a failure.
+      - name: go test as root (limits)
+        run: |
+          go test -c -o "$RUNNER_TEMP/limits.test" ./internal/limits
+          sudo "$RUNNER_TEMP/limits.test" -root -test.v -test.count=1
       # Every fuzz test in every package, found by name, so a new one runs too.
       - name: Fuzz
         run: |

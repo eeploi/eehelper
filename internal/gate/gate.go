@@ -3,6 +3,8 @@
 package gate
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"log/syslog"
 	"strings"
@@ -28,6 +30,8 @@ type Gate struct {
 	ConfigDir string
 	// Log gets one line per call that passed.
 	Log io.Writer
+	// Limits sets every resource limit: limits.Set.
+	Limits func() error
 
 	// Config is what the config set, once Admit passed.
 	Config config.Config
@@ -58,7 +62,21 @@ func (g *Gate) Admit() error {
 	return nil
 }
 
-// Record logs the call, after its arguments passed.
+// SetLimits gives every resource limit its fixed value, after the arguments
+// passed. If one can't be set, the command doesn't run.
+//
+// D-2: the caller's resource limits stop counting here.
+func (g *Gate) SetLimits() error {
+	if g.Limits == nil {
+		return errors.New("resource limits: none given")
+	}
+	if err := g.Limits(); err != nil {
+		return fmt.Errorf("resource limits: %w", err)
+	}
+	return nil
+}
+
+// Record logs the call, after the limits are set.
 //
 // D-16: one line, "<caller>: <command> <arguments>". Only the checked
 // arguments, never stdin. A log that can't be written to doesn't stop the call.
