@@ -20,10 +20,13 @@ version=$(cat VERSION)
 commit=$(git rev-parse HEAD)
 # Changes git doesn't have: the commit says so, so the build can't pass for the
 # commit. Changed tracked files count, and new or ignored files Go may build
-# from, whatever the git config hides. A name git quotes counts too.
-status=$(git -c core.excludesFile=/dev/null -c core.quotePath=false \
+# from, whatever the git config hides. A name git quotes counts too, and so
+# does a file git is told to skip (skip-worktree, assume-unchanged).
+status=$(git -c core.excludesFile=/dev/null -c core.quotePath=false -c core.fsmonitor=false \
   status --porcelain --untracked-files=all --ignored)
-if grep -Eq '^[^?!]|^(\?\?|!!) ("|vendor/|(.*/)?go\.(mod|sum|work)(\.sum)?$|.*\.(go|s|syso)$)' <<<"$status"; then
+tags=$(git ls-files -v)
+if grep -Eq '^[^?!]|^(\?\?|!!) ("|vendor/|(.*/)?go\.(mod|sum|work)(\.sum)?$|.*\.(go|s|syso)$)' <<<"$status" ||
+  grep -Eq '^([a-z]|S) ' <<<"$tags"; then
   commit=$commit-dirty
 fi
 

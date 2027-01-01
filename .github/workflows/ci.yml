@@ -98,6 +98,11 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
         env:
           GOTOOLCHAIN: local
+      # D-6: vendor/ is exactly the modules go.sum names.
+      - name: vendor matches go.sum
+        run: go mod vendor && git diff --exit-code -- vendor && [ -z "$(git status --porcelain -- vendor)" ]
+        env:
+          GOTOOLCHAIN: local
       - name: shellcheck
         run: shellcheck bin/build
 

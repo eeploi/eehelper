@@ -63,9 +63,9 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-01, PR #1
-- **What:** signatures are checked by our own code in `internal/minisign`, about 100 lines, not by the minisign tool or a library. The only modules are `golang.org/x/crypto` (BLAKE2b) and `golang.org/x/sys`, which BLAKE2b uses. Both are from the Go team and vendored. Any other module needs a decision first.
+- **What:** signatures are checked by our own code in `internal/minisign`, about 100 lines, not by the minisign tool or a library. The only modules are `golang.org/x/crypto` (BLAKE2b) and `golang.org/x/sys`, which BLAKE2b uses. Both are from the Go team and vendored. CI checks that `vendor/` is exactly what `go.sum` names. Any other module needs a decision first.
 - **Why:** no tool output to parse, and little outside code to audit. Vendoring puts every line that is built in this repo.
-- **Where:** `go.mod`, `internal/minisign/minisign.go`
+- **Where:** `go.mod`, `internal/minisign/minisign.go`, `.github/workflows/ci.yml`
 
 ## D-7: Prehashed signatures only
 
