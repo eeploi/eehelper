@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# bash with -e and pipefail: a failed command in a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
 # A new push on a pull request cancels its older run. Each run on main keeps its own.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -74,6 +79,7 @@ jobs:
             b=$(cd "$copy" && HOME="$home2" bin/build "$arch" | cut -d ' ' -f 1)
             echo "linux/$arch $a"
             echo "- linux/$arch on $ARCH: \`$a\`" >> "$GITHUB_STEP_SUMMARY"
+            [[ $a =~ ^[0-9a-f]{64}$ ]] || { echo "linux/$arch: no SHA-256"; exit 1; }
             [ "$a" = "$b" ] || { echo "linux/$arch differs between the two folders: $b"; exit 1; }
           done
       - name: Run eehelper version
