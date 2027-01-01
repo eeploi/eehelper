@@ -60,6 +60,17 @@ func TestCommandList(t *testing.T) {
 	}
 }
 
+// TestPatternRefusesStrayParen: an expr that closes the anchored group early
+// would match anything after its "|".
+func TestPatternRefusesStrayParen(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Pattern took an expr with a stray )")
+		}
+	}()
+	Pattern(`[a-z]+)|(?:.*`)
+}
+
 // A test list with one argument, to check how arguments are checked.
 var testCommands = []Command{{
 	Name:    "site-test",

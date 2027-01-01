@@ -33,8 +33,10 @@ type UsageError struct{ Reason string }
 
 func (e *UsageError) Error() string { return e.Reason }
 
-// Pattern compiles expr so that it must match a whole argument.
+// Pattern compiles expr so that it must match a whole argument. expr must
+// compile alone first, so a stray ")" can't close the anchored group early.
 func Pattern(expr string) *regexp.Regexp {
+	regexp.MustCompile(expr)
 	return regexp.MustCompile(`^(?:` + expr + `)$`)
 }
 

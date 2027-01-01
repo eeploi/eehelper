@@ -14,10 +14,16 @@ import (
 	"testing"
 )
 
-// restore puts back the test process's own environment, umask and runtime settings.
+// restore puts back the test process's own environment, umask, working folder
+// and runtime settings.
 func restore(t *testing.T) {
 	env := os.Environ()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
+		os.Chdir(wd)
 		os.Clearenv()
 		for _, kv := range env {
 			k, v, _ := strings.Cut(kv, "=")
@@ -64,6 +70,17 @@ func TestResetSetsUmask(t *testing.T) {
 	}
 	if got := syscall.Umask(Umask); got != Umask {
 		t.Fatalf("umask %#o, want %#o", got, Umask)
+	}
+}
+
+func TestResetLeavesCallerFolder(t *testing.T) {
+	restore(t)
+	t.Chdir(t.TempDir())
+	if err := Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Getwd(); err != nil || got != "/" {
+		t.Fatalf("working folder %q (%v), want /", got, err)
 	}
 }
 

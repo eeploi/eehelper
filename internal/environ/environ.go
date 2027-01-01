@@ -24,8 +24,11 @@ const Umask = 0o022
 // Reset runs first in main.
 //
 // D-2: nothing the caller sets in the environment changes what runs: the
-// environment and the umask are eehelper's own.
+// environment, the umask and the working folder are eehelper's own.
 func Reset() error {
+	if err := os.Chdir("/"); err != nil {
+		return err
+	}
 	os.Clearenv()
 	for _, kv := range Fixed {
 		k, v, _ := strings.Cut(kv, "=")
