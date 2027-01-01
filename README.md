@@ -4,7 +4,7 @@ The only command the app may run as root on your server.
 
 The app connects to your server as a normal user. That user may run one program as root: this one. It has a fixed list of commands. Each command checks its arguments and does one fixed thing. Anything else is refused.
 
-This is the start: three commands, `version`, `nginx-test` and `nginx-reload`, and no release yet.
+This is the start: a few commands, and no release yet. `eehelper --help` lists them.
 
 ## The promise
 
@@ -21,6 +21,8 @@ DEPLOY_USER=<name>
 ```
 
 eehelper runs only through sudo, as that user. `version` and `--help` run for anyone.
+
+Site users need the `acl` package, for `setfacl`.
 
 ## Build
 

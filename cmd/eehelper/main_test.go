@@ -39,6 +39,8 @@ func (g testGate) SetLimits() error { return g.limits }
 
 func (testGate) Record(string, []string) {}
 
+func (testGate) DeployUser() string { return "deploy" }
+
 // quiet is where a test's stdout goes when it doesn't matter.
 var quiet = cli.Env{Stdout: io.Discard}
 
@@ -172,6 +174,9 @@ func TestBinary(t *testing.T) {
 		{nil, exitUsage, "", refused},
 		{[]string{"nginx-test"}, exitUsage, "", refused},
 		{[]string{"nginx-reload"}, exitUsage, "", refused},
+		{[]string{"site-user-create", "shop_example", "shop.example"}, exitUsage, "", refused},
+		{[]string{"run-as", "shop_example"}, exitUsage, "", refused},
+		{[]string{"releases-own", "shop_example"}, exitUsage, "", refused},
 	} {
 		cmd := exec.Command(bin, c.args...)
 		cmd.Env = append(os.Environ(), "PATH=/nonexistent", "HOME=/nonexistent", "GODEBUG=tarinsecurepath=1", "GOMAXPROCS=1", "GOGC=off", "LC_ALL=tr_TR.UTF-8", "SUDO_USER=deploy")

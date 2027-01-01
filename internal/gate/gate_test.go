@@ -57,7 +57,7 @@ func TestAdmit(t *testing.T) {
 	if err := g.Admit(); err != nil {
 		t.Fatal(err)
 	}
-	if g.Config.DeployUser != "deploy" {
+	if g.Config.DeployUser != "deploy" || g.DeployUser() != "deploy" {
 		t.Fatalf("deploy user %q", g.Config.DeployUser)
 	}
 }

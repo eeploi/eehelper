@@ -9,8 +9,10 @@ import (
 
 	"github.com/eeploi/eehelper/internal/argtype"
 	"github.com/eeploi/eehelper/internal/buildinfo"
+	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
-	"github.com/eeploi/eehelper/internal/program"
+	"github.com/eeploi/eehelper/internal/refusal"
+	"github.com/eeploi/eehelper/internal/siteuser"
 )
 
 // MaxArgLen caps every argument, whatever its pattern.
@@ -32,14 +34,8 @@ type Command struct {
 	Run  func(env Env, args []string) error
 }
 
-// Env is what a command works with.
-//
-// D-18: a command gets the programs it runs through Programs, a value like
-// the checks' inputs. main passes the real runner; tests pass their own.
-type Env struct {
-	Stdout   io.Writer
-	Programs program.Runner
-}
+// Env is what a command works with (D-18).
+type Env = cmdenv.Env
 
 // Gate is what every call passes before its command runs, but --help and an
 // open command (D-12).
@@ -52,6 +48,8 @@ type Gate interface {
 	SetLimits() error
 	// Record logs the call, after the limits are set.
 	Record(command string, args []string)
+	// DeployUser is the config's deploy user, once Admit passed.
+	DeployUser() string
 }
 
 // UsageError is a call with an unknown command or a wrong argument.
@@ -59,11 +57,9 @@ type UsageError struct{ Reason string }
 
 func (e *UsageError) Error() string { return e.Reason }
 
-// Refusal is a call refused before its command ran: a caller or a config the
-// checks don't accept.
-type Refusal struct{ Reason string }
-
-func (e *Refusal) Error() string { return e.Reason }
+// Refusal is a call refused before it changed anything: a caller or a config
+// the checks don't accept, or a command's own check.
+type Refusal = refusal.Error
 
 // D-1: a fixed list of commands. Each declares its arguments, and each argument
 // is checked against a strict pattern before the command runs.
@@ -83,6 +79,24 @@ var Commands = []Command{
 		Name:    "nginx-reload",
 		Summary: "Reload nginx through systemd.",
 		Run:     func(env Env, _ []string) error { return nginx.Reload(env.Stdout, env.Programs) },
+	},
+	{
+		Name:    "site-user-create",
+		Args:    []Arg{{"user", argtype.SiteUser}, {"domain", argtype.Domain}},
+		Summary: "Make the site user for a domain, with its home.",
+		Run:     func(env Env, a []string) error { return siteuser.Create(env, a[0], a[1]) },
+	},
+	{
+		Name:    "run-as",
+		Args:    []Arg{{"user", argtype.SiteUser}},
+		Summary: "Run the script on stdin as the site user.",
+		Run:     func(env Env, a []string) error { return siteuser.RunAs(env, a[0]) },
+	},
+	{
+		Name:    "releases-own",
+		Args:    []Arg{{"user", argtype.SiteUser}},
+		Summary: "Give the site's releases back to the site user.",
+		Run:     func(env Env, a []string) error { return siteuser.ReleasesOwn(env, a[0]) },
 	},
 }
 
@@ -118,6 +132,7 @@ func Run(cmds []Command, args []string, env Env, gate Gate) error {
 		if err := gate.Admit(); err != nil {
 			return err
 		}
+		env.DeployUser = gate.DeployUser()
 	}
 	if len(args) == 0 {
 		return &UsageError{"no command given"}
@@ -173,7 +188,4 @@ func IsUsage(err error) bool {
 }
 
 // IsRefused reports whether err is a refusal.
-func IsRefused(err error) bool {
-	var r *Refusal
-	return errors.As(err, &r)
-}
+func IsRefused(err error) bool { return refusal.Is(err) }

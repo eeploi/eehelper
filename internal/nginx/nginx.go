@@ -18,22 +18,12 @@ var (
 //
 // D-20: nginx-test runs nginx -t.
 func Test(stdout io.Writer, r program.Runner) error {
-	return runAndPrint(stdout, r, testConfig)
+	return program.RunAndPrint(stdout, r, testConfig)
 }
 
 // Reload reloads nginx through systemd and prints what systemctl printed.
 //
 // D-20: nginx-reload runs systemctl reload nginx.
 func Reload(stdout io.Writer, r program.Runner) error {
-	return runAndPrint(stdout, r, reload)
-}
-
-// runAndPrint prints the program's output, also when it failed, so the
-// caller sees why.
-func runAndPrint(stdout io.Writer, r program.Runner, p program.Program) error {
-	out, err := r.Run(p)
-	if _, werr := stdout.Write(out); err == nil {
-		err = werr
-	}
-	return err
+	return program.RunAndPrint(stdout, r, reload)
 }

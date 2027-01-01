@@ -37,6 +37,8 @@ func (g *gate) Record(command string, args []string) {
 	g.records = append(g.records, append([]string{command}, args...))
 }
 
+func (g *gate) DeployUser() string { return "deploy" }
+
 func TestVersion(t *testing.T) {
 	v, c := buildinfo.Version, buildinfo.Commit
 	t.Cleanup(func() { buildinfo.Version, buildinfo.Commit = v, c })
@@ -176,7 +178,7 @@ func TestOrder(t *testing.T) {
 // TestRefusalComesFirst: a refused caller gets the refusal, whatever the
 // call, and nothing runs or is logged.
 func TestRefusalComesFirst(t *testing.T) {
-	refused := &Refusal{"refused"}
+	refused := &Refusal{Reason: "refused"}
 	ran := false
 	cmds := []Command{{
 		Name:    "site-test",
@@ -199,7 +201,7 @@ func TestRefusalComesFirst(t *testing.T) {
 // nothing, also with a wrong argument.
 func TestOpenSkipsTheGate(t *testing.T) {
 	for _, args := range [][]string{{"--help"}, {"version"}, {"--help", "x"}, {"version", "x"}} {
-		g := &gate{refuse: &Refusal{"refused"}}
+		g := &gate{refuse: &Refusal{Reason: "refused"}}
 		err := Run(Commands, args, Env{Stdout: io.Discard}, g)
 		if len(args) == 1 && err != nil || len(args) == 2 && !IsUsage(err) {
 			t.Errorf("%q: got %v", args, err)
@@ -280,11 +282,72 @@ func TestNginxFailure(t *testing.T) {
 func TestNginxRefused(t *testing.T) {
 	for _, name := range []string{"nginx-test", "nginx-reload"} {
 		r := &programtest.Runner{}
-		if err := Run(Commands, []string{name}, Env{Stdout: io.Discard, Programs: r}, &gate{refuse: &Refusal{"refused"}}); !IsRefused(err) {
+		if err := Run(Commands, []string{name}, Env{Stdout: io.Discard, Programs: r}, &gate{refuse: &Refusal{Reason: "refused"}}); !IsRefused(err) {
 			t.Errorf("%s: got %v, want the refusal", name, err)
 		}
 		if len(r.Calls) != 0 {
 			t.Errorf("%s: ran %+v", name, r.Calls)
 		}
+	}
+}
+
+// TestSiteCommandArguments: the site user commands take a site user's name,
+// and site-user-create a domain after it.
+func TestSiteCommandArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"site-user-create", "shop_example"},
+		{"site-user-create", "shop_example", "Shop.Example"},
+		{"site-user-create", "root", "shop.example"},
+		{"site-user-create", "shop_example", "shop.example", "x"},
+		{"run-as"},
+		{"run-as", "www-data"},
+		{"run-as", "shop_example", "id"},
+		{"releases-own", "shopexample"},
+		{"releases-own", "shop_example", "x"},
+	} {
+		r := &programtest.Runner{}
+		g := &gate{}
+		if err := Run(Commands, args, Env{Stdout: io.Discard, Programs: r}, g); !IsUsage(err) {
+			t.Errorf("%q: got %v, want a usage error", args, err)
+		}
+		if len(r.Calls) != 0 || len(g.records) != 0 {
+			t.Errorf("%q: ran %+v, logged %q", args, r.Calls, g.records)
+		}
+	}
+}
+
+// TestSiteCommandsRefused: a refused caller runs no site user command.
+func TestSiteCommandsRefused(t *testing.T) {
+	for _, args := range [][]string{
+		{"site-user-create", "shop_example", "shop.example"},
+		{"run-as", "shop_example"},
+		{"releases-own", "shop_example"},
+	} {
+		r := &programtest.Runner{}
+		if err := Run(Commands, args, Env{Stdout: io.Discard, Programs: r}, &gate{refuse: &Refusal{Reason: "refused"}}); !IsRefused(err) {
+			t.Errorf("%q: got %v, want the refusal", args, err)
+		}
+		if len(r.Calls) != 0 {
+			t.Errorf("%q: ran %+v", args, r.Calls)
+		}
+	}
+}
+
+// TestDeployUserFromTheGate: a command gets the deploy user once the gate
+// let the call in; an open command gets none.
+func TestDeployUserFromTheGate(t *testing.T) {
+	var got []string
+	note := func(env Env, _ []string) error { got = append(got, env.DeployUser); return nil }
+	cmds := []Command{
+		{Name: "server-test", Summary: "A test command.", Run: note},
+		{Name: "open-test", Summary: "An open test command.", Open: true, Run: note},
+	}
+	for _, name := range []string{"server-test", "open-test"} {
+		if err := Run(cmds, []string{name}, Env{Stdout: io.Discard}, &gate{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 || got[0] != "deploy" || got[1] != "" {
+		t.Fatalf("deploy users %q", got)
 	}
 }

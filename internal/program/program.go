@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -23,12 +26,37 @@ type Program struct {
 	Path  string    // absolute and clean
 	Args  []string  // fixed; no shell reads them
 	Stdin io.Reader // nil: no stdin
+
+	// The options a command may pass. Their zero values are D-19's way.
+
+	// Dir is a folder the command holds open: the program starts in it, even
+	// if its path names another folder by then. nil: /.
+	Dir *os.File
+	// Stdout and Stderr, when set, get the program's output straight, with
+	// no cap; Run then returns none.
+	Stdout, Stderr io.Writer
+	// Timeout is the most the program may run. Zero: the runner's.
+	Timeout time.Duration
+	// NewSession starts the program in a session of its own, with no
+	// controlling terminal. Its process group is its own either way.
+	NewSession bool
 }
 
 // Runner runs a program and returns what it printed, stdout and stderr
 // together. A command gets one as a value (D-18).
 type Runner interface {
 	Run(p Program) ([]byte, error)
+}
+
+// RunAndPrint runs p through r and writes what it printed to w, also when it
+// failed, so the caller sees why. The error is the program's, else the
+// write's.
+func RunAndPrint(w io.Writer, r Runner, p Program) error {
+	out, err := r.Run(p)
+	if _, werr := w.Write(out); err == nil {
+		err = werr
+	}
+	return err
 }
 
 // The defaults for Exec.
@@ -58,12 +86,15 @@ func (e *Error) Error() string { return e.Path + ": " + e.How }
 // D-19: an absolute path and fixed arguments, no shell. The environment is
 // D-2's, the folder is /, and there is no stdin unless p has one. Stdout and
 // stderr come back together, capped. A time limit ends the program and its
-// process group.
+// process group. p's options change only what they name.
 func (e Exec) Run(p Program) ([]byte, error) {
 	if !filepath.IsAbs(p.Path) || filepath.Clean(p.Path) != p.Path {
 		return nil, &Error{p.Path, "not an absolute, clean path"}
 	}
-	timeout := cmp.Or(e.Timeout, Timeout)
+	if (p.Stdout == nil) != (p.Stderr == nil) {
+		return nil, &Error{p.Path, "stdout and stderr: both given or neither"}
+	}
+	timeout := cmp.Or(p.Timeout, e.Timeout, Timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -71,11 +102,24 @@ func (e Exec) Run(p Program) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, p.Path, p.Args...)
 	cmd.Env = slices.Clone(environ.Fixed)
 	cmd.Dir = "/"
+	if p.Dir != nil {
+		// D-19: the child changes to the folder the command holds open, by
+		// its descriptor: the child has the same descriptors until it execs.
+		// A path could name another folder by then.
+		cmd.Dir = "/proc/self/fd/" + strconv.Itoa(int(p.Dir.Fd()))
+		defer runtime.KeepAlive(p.Dir)
+	}
 	cmd.Stdin = p.Stdin
-	// One writer for both, so one pipe and the order the program printed in.
-	cmd.Stdout = out
-	cmd.Stderr = out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if p.Stdout != nil {
+		cmd.Stdout = p.Stdout
+		cmd.Stderr = p.Stderr
+	} else {
+		// One writer for both, so one pipe and the order the program printed in.
+		cmd.Stdout = out
+		cmd.Stderr = out
+	}
+	// A new session makes the program its process group's leader too.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: !p.NewSession, Setsid: p.NewSession}
 	cmd.Cancel = func() error {
 		// Kill goes through a pidfd, so it never hits another process. Once
 		// it hit ours, its pid is still its group's, and the group goes too.

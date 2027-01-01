@@ -46,10 +46,10 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-4: Three exit codes, picked in main
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #1; refusals in PR #2, from the bash helper, where a refusal exits 64.
-- **What:** eehelper exits 0 when done, 1 when it failed and 64 on wrong usage. A refusal before the command runs (D-12) exits 64 too, with one line and no usage: nothing ran. Exit 1 stays for a failure after a command started. A command returns its error to `main`, and only `main` picks the exit code. A panic is caught: one line on stderr, exit 1. Every error is one line of printable text.
+- **Decided:** 2027-01-01, PR #1; refusals in PR #2, from the bash helper, where a refusal exits 64; a command's own refusals in PR #4.
+- **What:** eehelper exits 0 when done, 1 when it failed and 64 on wrong usage. A refusal before the command runs (D-12) exits 64 too, with one line and no usage: nothing ran. A command refuses the same way when one of its own checks fails before it changed anything. Exit 1 is a failure: a program that failed, or an error once the command started to change something. A command returns its error to `main`, and only `main` picks the exit code. A panic is caught: one line on stderr, exit 1. Every error is one line of printable text.
 - **Why:** the app reads the exit code. Go's own exit for a panic, 2 with a stack trace, would add a fourth code and print anything. An error that returns lets deferred cleanup run, where an exit would skip it.
-- **Where:** `cmd/eehelper/main.go`
+- **Where:** `cmd/eehelper/main.go`, `internal/siteuser/siteuser.go`
 
 ## D-5: version tells what was built
 
@@ -120,8 +120,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-13: Root reads only files root alone can change
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #2. From the bash helper, D-4.
-- **What:** root reads the config, and every later file, through one function in `internal/trust`. The folder and the file must be owned by the effective user, no link, and not writable by group or others. The folder is opened with `os.Root`. The checks run on the opened folder and file, so a swap between the check and the read is refused. The folder's path must be absolute and clean, and the file's name is one name, no path.
+- **Decided:** 2027-01-01, PR #2. From the bash helper, D-4. Site users' folders in PR #4.
+- **What:** root reads the config, and every later file, through one function in `internal/trust`. The folder and the file must be owned by the effective user, no link, and not writable by group or others. The folder is opened with `os.Root`. The checks run on the opened folder and file, so a swap between the check and the read is refused. The folder's path must be absolute and clean, and the file's name is one name, no path. A folder a site user owns is opened the same way: no link, and the one that was checked. Its owner and mode are the command's to check.
 - **Why:** a file another user can change would let that user steer root.
 - **Where:** `internal/trust/trust.go`
 
@@ -137,7 +137,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-01, PR #2
-- **What:** one function writes a file in a trusted folder (D-13), through `os.Root`. It writes a temp file in the same folder, sets the mode, gives it to the effective user and syncs it. Then it renames it over the target. A target that is there must be a regular file: a link, a folder or anything else is refused. A mode above 755 is refused. After a failure no temp file stays. No command uses it yet.
+- **What:** one function writes a file in a trusted folder (D-13), through `os.Root`. It writes a temp file in the same folder, sets the mode, gives it to the effective user and syncs it. Then it renames it over the target. A target that is there must be a regular file: a link, a folder or anything else is refused. A mode above 755 is refused. After a failure no temp file stays.
 - **Why:** a reader sees the old file or the new one, never half of one. A link can't send root's write somewhere else.
 - **Accepted:** a crash between the create and the rename can leave a temp file, `.<name>.tmp-<random>`.
 - **Where:** `internal/trust/trust.go`
@@ -155,23 +155,23 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-01, PR #2. The patterns are the bash helper's.
-- **What:** the types live in `internal/argtype`, each a pattern the whole value must match and a length cap. Domain: at least two labels of `a-z`, `0-9` and inner `-`, each at most 63 bytes, the whole at most 253. Site user: `[a-z][a-z0-9_]{0,31}` with an `_` after the first letter. PHP version: `[0-9]\.[0-9]`. User name, for the deploy user and `SUDO_USER`: `[a-z][a-z0-9_-]{1,31}`. A fuzz test holds each type to a plain check of its rule. The reserved site user names come with the site user commands.
+- **What:** the types live in `internal/argtype`, each a pattern the whole value must match and a length cap. Domain: at least two labels of `a-z`, `0-9` and inner `-`, each at most 63 bytes, the whole at most 253. Site user: `[a-z][a-z0-9_]{0,31}` with an `_` after the first letter. PHP version: `[0-9]\.[0-9]`. User name, for the deploy user and `SUDO_USER`: `[a-z][a-z0-9_-]{1,31}`. A fuzz test holds each type to a plain check of its rule. The names a site user may not have beyond the pattern are in D-22.
 - **Why:** one place to read and audit. A command can't loosen a type for itself.
 - **Where:** `internal/argtype/argtype.go`
 
 ## D-18: The checks take their inputs as values
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #2; the runner in PR #3
-- **What:** the binary has no test or dry-run switch. The checks take the effective user, the config's owner, `SUDO_USER`, the config folder, the log and the resource limits as values. A command gets the runner for its programs (D-19) the same way. `main` passes the real ones; the config's owner is the effective user. Tests pass their own, and see what would run without running it.
+- **Decided:** 2027-01-01, PR #2; the runner in PR #3; the system's files and folders in PR #4
+- **What:** the binary has no test or dry-run switch. The checks take the effective user, the config's owner, `SUDO_USER`, the config folder, the log and the resource limits as values. A command gets the runner for its programs (D-19) the same way, and the files and folders of the system it reads, such as `/etc/passwd`. `main` passes the real ones; the config's owner is the effective user. Tests pass their own, and see what would run without running it.
 - **Why:** nothing a caller sets can switch a check off. The bash helper read its dry run from the environment (its D-12), which `main` now clears (D-2).
-- **Where:** `internal/gate/gate.go`, `cmd/eehelper/main.go`, `internal/cli/cli.go`
+- **Where:** `internal/gate/gate.go`, `cmd/eehelper/main.go`, `internal/cmdenv/cmdenv.go`
 
 ## D-19: Programs run one way
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #3
-- **What:** a command starts a program only through `internal/program`. It gives an absolute, clean path and a fixed list of arguments, with no shell. The program gets the environment of D-2, starts in `/` and has no stdin, unless the command passes one. Its stdout and stderr come back together, in order, at most 1 MiB. More stops the program, and the call fails. After 60 seconds the program and its process group are killed. When it has ended, its output may stay open 5 seconds at most (`WaitDelay`); then the call fails. A failure names the program and how it ended.
+- **Decided:** 2027-01-01, PR #3; the options in PR #4
+- **What:** a command starts a program only through `internal/program`. It gives an absolute, clean path and a fixed list of arguments, with no shell. The program gets the environment of D-2, starts in `/` and has no stdin, unless the command passes one. Its stdout and stderr come back together, in order, at most 1 MiB. More stops the program, and the call fails. After 60 seconds the program and its process group are killed. When it has ended, its output may stay open 5 seconds at most (`WaitDelay`); then the call fails. A failure names the program and how it ended. A command may pass options, each changing only what it names: a folder it holds open to start in, its own stdout and stderr to get the output straight and uncapped, another time limit, and a session of its own. The child changes to the open folder through `/proc/self/fd/<n>`, never through the folder's path. A session of its own is also a process group of its own, so the time limit still kills the group.
 - **Why:** one place shows what root starts, and how. A shell would read its own files and split the arguments again. A program that hangs, prints without end or leaves a child holding its output can't hang the call.
 - **Accepted:** only the time limit kills the process group, and a child that left the group survives it. A child still running when the program ended on its own runs on. The programs are fixed in the code, so the caller can't pick one that leaves a child. A program whose output stayed open counts as failed, even when it exited 0.
 - **Where:** `internal/program/program.go`
@@ -183,3 +183,47 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** `nginx-test` runs `/usr/sbin/nginx -t`. `nginx-reload` runs `/usr/bin/systemctl reload nginx`. Both take no argument. Both print what the program printed, on stdout, also when it fails. A program that fails gives exit 1.
 - **Why:** `nginx -t` is the gate before every reload. systemd runs nginx, so the reload goes through it. The bash helper called `service`, a shell script around `systemctl`.
 - **Where:** `internal/nginx/nginx.go`
+
+## D-21: The site list
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #4. From the bash helper's site registry.
+- **What:** root keeps one file per site user, `/etc/eehelper/sites/<user>`, mode 644. The folder is 755 and made when missing. Both are read and written through `internal/trust` (D-13, D-15). A file holds `KEY=value` lines, parsed like the config (D-14). `DOMAIN` (a domain, D-17) and `HOME` (`/srv/sites/<user>`) are each there once. Later commands add their own keys. Any other line is refused. A name in the folder that starts with `.` is skipped: the lock and temp files. Any other name must be a site user's, with a file that reads, or every command that reads the list refuses. A writer holds a lock on `.lock` in the folder, from its domain check until its change is done.
+- **Why:** the list says which site users were made, and for which domain. Two calls at once can't list one domain twice. Only root writes the folder, so a file that doesn't read is damage: a guess would be worse than a stop.
+- **Where:** `internal/sites/sites.go`, `internal/siteuser/create.go`
+
+## D-22: One Linux user per site, named with an _, in no other group
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #4. From the bash helper, D-24.
+- **What:** a site user's name is a site user name (D-17). Its `_` rule keeps out every standard user and group, so the bash helper's list of reserved names doesn't return. The deploy user and nginx's user and group may have an `_`, so they are refused by name. nginx's come from the one line that starts with `user` in `/etc/nginx/nginx.conf`, `www-data` without one. A second such line, one that doesn't read as `user <name> [<group>];`, and `root` are refused. A site user is listed in the site list (D-21), has uid 1000 or higher, home `/srv/sites/<user>` and its own group as its group. It is in no other group: none lists it and none has its group id. No other user has its user id, or its group as primary group or as member. These come from `/etc/passwd` and `/etc/group`, parsed. Comments and empty lines are skipped. Every other line needs all its fields and numeric ids, and no name may come twice. A group member that is empty or has a space in it is refused, since glibc skips the space. All three files are read through `internal/trust`. A check that fails is a refusal (D-4).
+- **Why:** a site user reaches only its own site, and `run-as` never reaches a user with more rights. Parsing the files reads only what they say, with no program output to read.
+- **Accepted:** nginx's `user` line must stand on its own line in `nginx.conf`. One after another directive on the same line, or in an included file, isn't seen. Users and groups that come from another source than `/etc/passwd` and `/etc/group`, such as systemd's user records, aren't seen either.
+- **Where:** `internal/siteuser/siteuser.go`, `internal/accounts/accounts.go`, `internal/nginx/user.go`
+
+## D-23: site-user-create
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #4. From the bash helper's `site-user-create`.
+- **What:** `site-user-create <user> <domain>` makes the site user for a domain. Every check comes first, and refuses. The name must pass D-22, `/usr/bin/setfacl` must be there and nginx's user must exist. Under the list's lock, the domain may not be listed for another user. A user already listed must be listed for this domain. One with its account prints "exists" and changes nothing. A user, group or home of that name that isn't listed is refused. Then the list file, then `/usr/sbin/useradd --home-dir /srv/sites/<user> --create-home --user-group --shell /usr/sbin/nologin <user>`, still under the lock. If `useradd` fails, a list file this call wrote is removed. Then the account is checked again. The home gets mode 750, on the folder opened, no link. Then `setfacl -m u:<nginx user>:x /srv/sites/<user>`. `/srv/sites` is root's, 755, made when missing.
+- **Why:** a call that stopped before `useradd` leaves a list file without an account, and the next call finishes it. The home is closed to other site users, and nginx may only pass through it. The setup installs `acl`, so the bash helper's install of the package here doesn't return.
+- **Accepted:** a call that fails after `useradd`, at the mode or the ACL, isn't repaired by a second call: that one prints "exists". The list folder, its lock file and `/srv/sites` are made also for a call that is then refused.
+- **Where:** `internal/siteuser/create.go`
+
+## D-24: run-as
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #4. From the bash helper's `run-as`.
+- **What:** `run-as <user>` runs the script on stdin as a site user (D-22): `/usr/sbin/runuser -u <user> -- /usr/bin/env -i HOME=/srv/sites/<user> USER=<user> LOGNAME=<user> PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 /bin/bash -s`, from `/`, in a session of its own. stdin, stdout and stderr pass straight through, uncapped (D-19). A terminal on any of them is refused. The time limit is one hour. A script that fails gives exit 1, with its exit status in the error line. The script is never logged (D-16).
+- **Why:** the site's code runs as the site's user, never as root or the deploy user. With no terminal and a new session, the script can't reach the caller's terminal. The runner starts the session, not the `setsid` program: that forks when it leads a process group, and the time limit would then miss the script. A deploy can take longer than the runner's minute.
+- **Accepted:** a script that starts a session or process group of its own escapes the time limit's kill, as in D-19. It still runs only as the site user.
+- **Where:** `internal/siteuser/runas.go`
+
+## D-25: releases-own walks once and leaves hard links alone
+
+- **Kind:** decision
+- **Decided:** 2027-01-01, PR #4. From the bash helper, D-10.
+- **What:** `releases-own <user>` gives a site's releases back to its site user (D-22). It runs only when `/proc/sys/fs/protected_hardlinks` is 1. The home, the site folder `/srv/sites/<user>/<domain>` and its `releases` folder must be real folders, no links. Each is opened as it was checked (D-13). `find` starts in the site folder held open (D-19): `/usr/bin/find releases -depth ( -user root -o -user <deploy user> ) ( -type d -o -links 1 ( -type f -o -type l ) ) -execdir /usr/bin/chown -h <user>: -- {} +`. Its time limit is 10 minutes.
+- **Why:** the site user owns its home and all in it, and could swap a folder for a link. `find` starts in the folder that was checked, whatever its path names by then. `chown` runs from each file's own folder and changes a link itself, never what it points to. A hard link could lead to a file of root's elsewhere, so only single-link files and links change, and only with the kernel's hard link protection on. A device, fifo or socket never changes. A release can hold tens of thousands of folders, more than the runner's minute allows.
+- **Accepted:** a few seconds per deploy, with one `chown` per folder that has files to hand back. A hard-linked file in a release stays with root or the deploy user. `find` looks up `releases` by name when it starts. If the site user swapped it for a link by then, `find` doesn't follow it, and the link is the site user's own.
+- **Where:** `internal/siteuser/releases.go`
