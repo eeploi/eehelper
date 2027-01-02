@@ -26,6 +26,8 @@ Site users need the `acl` package, for `setfacl`.
 
 vhosts need `/etc/nginx/sites-available` and `sites-enabled`, and an `nginx.conf` that includes `sites-enabled/*`. `/var/log/nginx` must be root's, not writable by group or others.
 
+Certificates live in `/etc/nginx/ssl`, root's and not writable by group or others. `ssl-csr` makes it when it is missing. The private key never leaves the server.
+
 ## Build
 
 You need git and Go 1.21 or newer. Go fetches the version that `go.mod` pins.

@@ -193,7 +193,7 @@ func (d *Dir) Lock(name string) (unlock func(), err error) {
 		return nil, err
 	}
 	at := filepath.Join(d.path, name)
-	if err := d.regularOrMissing(name); err != nil {
+	if _, err := d.Regular(name); err != nil {
 		return nil, err
 	}
 	f, err := d.root.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600)
@@ -236,17 +236,17 @@ func flock(f *os.File) error {
 }
 
 // openFile opens the file name in d for reading, and checks it. name is one
-// file name, no path.
-func (d *Dir) openFile(name string) (*os.File, error) {
+// file name, no path. It also returns what it opened.
+func (d *Dir) openFile(name string) (*os.File, fs.FileInfo, error) {
 	// Lstat first: a link, a fifo or a device is refused before it is opened.
 	named, err := d.checkFile(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	at := filepath.Join(d.path, name)
 	f, err := d.root.Open(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	opened, err := f.Stat()
 	if err == nil {
@@ -257,9 +257,9 @@ func (d *Dir) openFile(name string) (*os.File, error) {
 	}
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("%s: %w", at, err)
+		return nil, nil, fmt.Errorf("%s: %w", at, err)
 	}
-	return f, nil
+	return f, opened, nil
 }
 
 // ReadFile reads the file name in the folder at path, both checked as Open
@@ -276,11 +276,26 @@ func ReadFile(path string, uid int, name string, max int64) ([]byte, error) {
 // ReadFile reads the file name in d, checked as openFile does, and refuses
 // one larger than max bytes.
 func (d *Dir) ReadFile(name string, max int64) ([]byte, error) {
-	f, err := d.openFile(name)
+	return d.readFile(name, max, false)
+}
+
+// ReadPrivate reads the file name in d as ReadFile does, and refuses it
+// unless its mode is exactly 600: only its owner may read it.
+func (d *Dir) ReadPrivate(name string, max int64) ([]byte, error) {
+	return d.readFile(name, max, true)
+}
+
+func (d *Dir) readFile(name string, max int64, private bool) ([]byte, error) {
+	f, fi, err := d.openFile(name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if private {
+		if fi.Mode() != 0o600 {
+			return nil, fmt.Errorf("%s: mode %s, not -rw-------", filepath.Join(d.path, name), fi.Mode())
+		}
+	}
 	data, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
@@ -294,9 +309,10 @@ func (d *Dir) ReadFile(name string, max int64) ([]byte, error) {
 // WriteFile replaces the file name in d with data, whole.
 //
 // D-15: a temp file in the same folder, mode set, owned by the effective user,
-// synced, then renamed over the target. A target that is there must be a
-// regular file: a link, a folder or anything else is refused. After a failure
-// no temp file stays.
+// synced, then renamed over the target. The temp file is 600 before data goes
+// in, so a private file is private from its first byte. A target that is
+// there must be a regular file: a link, a folder or anything else is refused.
+// After a failure no temp file stays.
 func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) {
 	if err := fileName(name); err != nil {
 		return err
@@ -305,7 +321,7 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 	if mode&^0o755 != 0 {
 		return fmt.Errorf("%s: mode %#o: only 755 and less", at, mode)
 	}
-	if err := d.regularOrMissing(name); err != nil {
+	if _, err := d.Regular(name); err != nil {
 		return err
 	}
 	tmp := tempName(name)
@@ -350,7 +366,7 @@ func (d *Dir) Symlink(target, name string) (err error) {
 	if err := fileName(name); err != nil {
 		return err
 	}
-	if err := d.typeOrMissing(name, fs.ModeSymlink, "a link"); err != nil {
+	if _, err := d.typeOrMissing(name, fs.ModeSymlink, "a link"); err != nil {
 		return err
 	}
 	tmp := tempName(name)
@@ -396,26 +412,30 @@ func (d *Dir) checkFile(name string) (fs.FileInfo, error) {
 	return fi, nil
 }
 
-// regularOrMissing refuses name in d when it is there but no regular file: a
-// link, a folder, a fifo or a device is refused before it is opened.
-func (d *Dir) regularOrMissing(name string) error {
+// Regular reports whether the file name is in d. One that is there but no
+// regular file, such as a link, a folder, a fifo or a device, gives an
+// error, so a write or a lock refuses it before it is opened.
+func (d *Dir) Regular(name string) (bool, error) {
+	if err := fileName(name); err != nil {
+		return false, err
+	}
 	return d.typeOrMissing(name, 0, "a regular file")
 }
 
-// typeOrMissing refuses name in d when it is there but not of the type
-// kind, which what names.
-func (d *Dir) typeOrMissing(name string, kind fs.FileMode, what string) error {
+// typeOrMissing reports whether name is in d, and refuses it when it is
+// there but not of the type kind, which what names.
+func (d *Dir) typeOrMissing(name string, kind fs.FileMode, what string) (bool, error) {
 	fi, err := d.root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if fi.Mode().Type() != kind {
-		return fmt.Errorf("%s: not %s", filepath.Join(d.path, name), what)
+		return false, fmt.Errorf("%s: not %s", filepath.Join(d.path, name), what)
 	}
-	return nil
+	return true, nil
 }
 
 // fileName refuses anything but one plain file name.

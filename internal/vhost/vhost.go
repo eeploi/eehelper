@@ -9,15 +9,11 @@
 package vhost
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
-	"path/filepath"
 
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
 	"github.com/eeploi/eehelper/internal/refusal"
-	"github.com/eeploi/eehelper/internal/sites"
 	"github.com/eeploi/eehelper/internal/siteuser"
 	"github.com/eeploi/eehelper/internal/trust"
 )
@@ -31,7 +27,7 @@ type Env = cmdenv.Env
 // D-27: domain must be the one listed for user, a site user (D-22). The
 // file is the one text in the code, 644. The site list gets VHOST.
 func Write(env Env, domain, user, php string) error {
-	list, owner, s, done, err := lockDomain(env, domain)
+	list, owner, s, done, err := siteuser.LockDomain(env.System, domain)
 	if err != nil {
 		return err
 	}
@@ -75,7 +71,7 @@ func Write(env Env, domain, user, php string) error {
 // link is made under a temp name and renamed into place, so it is never
 // half there. A link that is there stays.
 func Enable(env Env, domain string) error {
-	_, _, s, done, err := lockDomain(env, domain)
+	_, _, s, done, err := siteuser.LockDomain(env.System, domain)
 	if err != nil {
 		return err
 	}
@@ -113,7 +109,7 @@ func Enable(env Env, domain string) error {
 //
 // D-30: only the link goes. The vhost file stays.
 func Disable(env Env, domain string) error {
-	_, _, _, done, err := lockDomain(env, domain)
+	_, _, _, done, err := siteuser.LockDomain(env.System, domain)
 	if err != nil {
 		return err
 	}
@@ -144,7 +140,7 @@ func Disable(env Env, domain string) error {
 // D-30: every check comes first. Then the link, then the file, then the
 // site list, all under the list's lock.
 func Remove(env Env, domain string) error {
-	list, user, s, done, err := lockDomain(env, domain)
+	list, user, s, done, err := siteuser.LockDomain(env.System, domain)
 	if err != nil {
 		return err
 	}
@@ -182,36 +178,6 @@ func Remove(env Env, domain string) error {
 	return err
 }
 
-// lockDomain opens the site list, waits for its lock, and returns the site
-// user domain is listed for, with its site. done drops the lock and closes
-// the list. A domain that isn't listed is refused.
-func lockDomain(env Env, domain string) (list *sites.List, user string, s sites.Site, done func(), err error) {
-	notListed := refusal.New("%s is not on the site list", domain)
-	list, err = siteuser.OpenList(env.System, false)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, "", s, nil, notListed
-	}
-	if err != nil {
-		return nil, "", s, nil, refusal.New("site list: %v", err)
-	}
-	unlock, err := list.Lock()
-	if err != nil {
-		list.Close()
-		return nil, "", s, nil, refusal.New("site list: %v", err)
-	}
-	done = func() { unlock(); list.Close() }
-	user, s, err = list.Owner(domain)
-	if err != nil {
-		done()
-		return nil, "", s, nil, refusal.New("site list: %v", err)
-	}
-	if user == "" {
-		done()
-		return nil, "", s, nil, notListed
-	}
-	return list, user, s, done, nil
-}
-
 // folders are nginx's two vhost folders, held open and checked (D-13).
 type folders struct {
 	available, enabled *trust.Dir
@@ -229,15 +195,8 @@ func checkLogs(env Env, domain string) error {
 	}
 	defer dir.Close()
 	for _, name := range []string{domain + "-access.log", domain + "-error.log"} {
-		fi, err := dir.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		if _, err := dir.Regular(name); err != nil {
 			return refusal.Of(err)
-		}
-		if !fi.Mode().IsRegular() {
-			return refusal.New("%s is not a regular file, refusing", filepath.Join(dir.Path(), name))
 		}
 	}
 	return nil
@@ -267,44 +226,14 @@ func (f *folders) close() {
 	f.enabled.Close()
 }
 
-// linked reports whether sites-enabled has the link of domain.
-//
-// D-26: an entry that is there and isn't a link to the domain's vhost file
-// is refused: a regular file, a folder or a link to anywhere else.
+// linked reports whether sites-enabled has the link of domain (D-26).
 func (f *folders) linked(domain string) (bool, error) {
-	at := filepath.Join(f.enabled.Path(), domain)
-	fi, err := f.enabled.Lstat(domain)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, refusal.Of(err)
-	}
-	if fi.Mode()&fs.ModeSymlink == 0 {
-		return false, refusal.New("%s is not a link to its vhost, refusing", at)
-	}
-	target, err := f.enabled.Readlink(domain)
-	if err != nil {
-		return false, refusal.Of(err)
-	}
-	if target != nginx.VHost(domain) {
-		return false, refusal.New("%s points to %s, not to its vhost, refusing", at, target)
-	}
-	return true, nil
+	return nginx.Linked(f.enabled, domain)
 }
 
 // written reports whether sites-available has the vhost file of domain. One
 // that is there but no regular file is refused.
 func (f *folders) written(domain string) (bool, error) {
-	fi, err := f.available.Lstat(domain)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, refusal.Of(err)
-	}
-	if !fi.Mode().IsRegular() {
-		return false, refusal.New("%s is not a regular file, refusing", filepath.Join(f.available.Path(), domain))
-	}
-	return true, nil
+	ok, err := f.available.Regular(domain)
+	return ok, refusal.Of(err)
 }

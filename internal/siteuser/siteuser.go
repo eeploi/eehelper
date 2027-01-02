@@ -192,3 +192,36 @@ func OpenList(sys System, create bool) (*sites.List, error) {
 	defer cfg.Close()
 	return sites.Open(cfg, create)
 }
+
+// LockDomain opens the site list, waits for its lock, and returns the site
+// user domain is listed for, with its site. done drops the lock and closes
+// the list. A domain that isn't listed is refused.
+//
+// D-26: a command for a domain holds the lock from this check until its
+// change is done.
+func LockDomain(sys System, domain string) (list *sites.List, user string, s sites.Site, done func(), err error) {
+	notListed := refusal.New("%s is not on the site list", domain)
+	list, err = OpenList(sys, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "", s, nil, notListed
+	}
+	if err != nil {
+		return nil, "", s, nil, refusal.New("site list: %v", err)
+	}
+	unlock, err := list.Lock()
+	if err != nil {
+		list.Close()
+		return nil, "", s, nil, refusal.New("site list: %v", err)
+	}
+	done = func() { unlock(); list.Close() }
+	user, s, err = list.Owner(domain)
+	if err != nil {
+		done()
+		return nil, "", s, nil, refusal.New("site list: %v", err)
+	}
+	if user == "" {
+		done()
+		return nil, "", s, nil, notListed
+	}
+	return list, user, s, done, nil
+}
