@@ -5,7 +5,8 @@ import "strings"
 // text is the one vhost, with @DOMAIN@, @USER@ and @PHP@ where the checked
 // values go.
 //
-// D-27: HTTP answers with a redirect to HTTPS. HTTPS serves the site's
+// D-27: HTTP answers with a redirect to HTTPS, to the domain itself, never
+// to the Host the client sent. HTTPS serves the site's
 // current release, with its certificate in /etc/nginx/ssl and its logs in
 // /var/log/nginx, and hands PHP to the site's own PHP-FPM socket.
 //
@@ -16,7 +17,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name @DOMAIN@;
-    return 301 https://$host$request_uri;
+    return 301 https://@DOMAIN@$request_uri;
 }
 
 server {

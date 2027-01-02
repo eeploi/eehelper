@@ -262,6 +262,12 @@ func TestUntrusted(t *testing.T) {
 		{"sites-enabled a link", func(s *server) { s.linkAside(s.enabled()) }, all},
 		{"the log folder writable by others", func(s *server) { s.chmod(s.sys.NginxLogs, 0o777) }, []string{"vhost-write", "vhost-enable"}},
 		{"the log folder a link", func(s *server) { s.linkAside(s.sys.NginxLogs) }, []string{"vhost-write", "vhost-enable"}},
+		{"the access log a link", func(s *server) {
+			s.symlink("/etc/passwd", filepath.Join(s.sys.NginxLogs, "shop.example-access.log"))
+		}, []string{"vhost-write", "vhost-enable"}},
+		{"the error log a folder", func(s *server) {
+			s.mkdir(filepath.Join(s.sys.NginxLogs, "shop.example-error.log"))
+		}, []string{"vhost-write", "vhost-enable"}},
 		{"a sites-enabled entry that is a file", func(s *server) {
 			s.write(filepath.Join(s.enabled(), "shop.example"), "server {}\n")
 		}, all},
@@ -383,11 +389,20 @@ func TestEnable(t *testing.T) {
 	}
 }
 
-// TestEnableWithoutVHost: no vhost file, no link.
+// TestEnableWithoutVHost: no vhost file, or no VHOST on the site list, no
+// link.
 func TestEnableWithoutVHost(t *testing.T) {
-	s := newServer(t)
-	if err := Enable(s.env(), "shop.example"); !refusal.Is(err) || len(names(t, s.enabled())) != 0 {
-		t.Fatalf("got %v", err)
+	for name, setup := range map[string]func(s *server){
+		"neither":        func(s *server) {},
+		"no vhost file":  func(s *server) { s.writeVHost(); s.remove(filepath.Join(s.available(), "shop.example")) },
+		"no VHOST line":  func(s *server) { s.writeVHost(); s.list("shop_example", sites.Site{Domain: "shop.example"}) },
+		"a file of root": func(s *server) { s.write(filepath.Join(s.available(), "shop.example"), golden(s.t)) },
+	} {
+		s := newServer(t)
+		setup(s)
+		if err := Enable(s.env(), "shop.example"); !refusal.Is(err) || len(names(t, s.enabled())) != 0 {
+			t.Errorf("%s: got %v", name, err)
+		}
 	}
 }
 

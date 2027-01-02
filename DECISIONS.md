@@ -234,13 +234,14 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2027-01-02, PR #6. From the bash helper's vhost commands.
 - **What:** a site's vhost is always `/etc/nginx/sites-available/<domain>`. The link `/etc/nginx/sites-enabled/<domain>` points to it, by its absolute path. `/etc/nginx` and both folders must be trusted folders (D-13), and every file goes through `internal/trust`. A `sites-enabled` entry for the domain that isn't that link is refused: a regular file, a folder or a link to anywhere else. Every vhost command takes only a domain on the site list (D-21). It holds the list's lock from that check until its change is done. None of them tests or reloads nginx: the app calls `nginx-test` and `nginx-reload` after them (D-20).
 - **Why:** eehelper writes only its own vhost, from its own text (D-27), so it needs no nginx parser. The bash helper's checks of a vhost someone else wrote (its D-6, D-8 and D-9) don't return. The lock keeps `vhost-enable` from linking a vhost that `vhost-remove` takes away at the same time.
+- **Accepted:** the vhost names the certificate and key in `/etc/nginx/ssl`, and `fastcgi_params` in `/etc/nginx`. The vhost commands don't check them. The certificate commands check their folder.
 - **Where:** `internal/vhost/vhost.go`
 
 ## D-27: vhost-write writes its own text
 
 - **Kind:** decision
 - **Decided:** 2027-01-02, PR #6. From the bash helper's `vhost-write`.
-- **What:** `vhost-write <domain> <user> <php-version>` writes the vhost whole (D-15), mode 644, from the one text in the code. The only values in it are the checked domain, site user and PHP version (D-17). The domain must be the one listed for that site user (D-22). The site list then gets `VHOST` (D-21). Port 80 redirects to HTTPS. Port 443 has SSL and HTTP/2, on IPv4 and IPv6. The root is `/srv/sites/<user>/<domain>/current/public`, with `disable_symlinks if_not_owner from=/srv/sites/<user>`. The certificate and key are `/etc/nginx/ssl/<domain>.crt` and `.key`. The logs are `/var/log/nginx/<domain>-access.log` and `-error.log`. PHP goes to `/run/php/php<version>-fpm-<user>.sock`. The first line says eehelper wrote the file and it must not be edited.
+- **What:** `vhost-write <domain> <user> <php-version>` writes the vhost whole (D-15), mode 644, from the one text in the code. The only values in it are the checked domain, site user and PHP version (D-17). The domain must be the one listed for that site user (D-22). The site list then gets `VHOST` (D-21). Port 80 redirects to `https://<domain>`, never to the host the client sent. Port 443 has SSL and HTTP/2, on IPv4 and IPv6. The root is `/srv/sites/<user>/<domain>/current/public`, with `disable_symlinks if_not_owner from=/srv/sites/<user>`. The certificate and key are `/etc/nginx/ssl/<domain>.crt` and `.key`. The logs are `/var/log/nginx/<domain>-access.log` and `-error.log`. PHP goes to `/run/php/php<version>-fpm-<user>.sock`. The first line says eehelper wrote the file and it must not be edited.
 - **Why:** nginx's root process reads the vhost. No text from the caller reaches it, only three values whose types hold no character nginx reads as more than a name. A domain listed for another site user can't get this user's vhost.
 - **Where:** `internal/vhost/vhost.go`, `internal/vhost/text.go`
 
@@ -257,7 +258,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-02, PR #6. From the bash helper, D-7.
-- **What:** `vhost-write` and `vhost-enable` refuse when `/var/log/nginx` isn't a trusted folder (D-13). A folder nginx's user owns is refused too, also when nobody else can write to it. CI tests that as root.
+- **What:** `vhost-write` and `vhost-enable` refuse when `/var/log/nginx` isn't a trusted folder (D-13). A folder nginx's user owns is refused too, also when nobody else can write to it. CI tests that as root. The vhost's two logs in it must be regular files, or not there yet.
 - **Why:** nginx's root process opens the vhost's logs. Whoever owns the folder could swap a log for a link, and root would write where it points on the next reload (CVE-2016-1247).
 - **Where:** `internal/vhost/vhost.go`, `.github/workflows/ci.yml`
 
@@ -265,6 +266,6 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-02, PR #6. From the bash helper's commands of the same names.
-- **What:** `vhost-enable <domain>` refuses when the vhost file isn't there, or isn't a trusted file (D-13). It makes the link under a temp name and renames it into place (D-15); a link that is there changes nothing. `vhost-disable <domain>` takes away only the link; without one it changes nothing. `vhost-remove <domain>` runs every check first. Then it takes away the link, then the file, then `VHOST` from the site list.
+- **What:** `vhost-enable <domain>` refuses when the site list has no `VHOST` for the domain, or the vhost file isn't there, or isn't a trusted file (D-13). So it links only a vhost `vhost-write` wrote. It makes the link under a temp name and renames it into place (D-15); a link that is there changes nothing. `vhost-disable <domain>` takes away only the link; without one it changes nothing. `vhost-remove <domain>` runs every check first. Then it takes away the link, then the file, then `VHOST` from the site list.
 - **Why:** nginx never reads a link that is half there. A refused call changes nothing.
 - **Where:** `internal/vhost/vhost.go`

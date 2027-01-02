@@ -42,7 +42,10 @@ func Write(env Env, domain, user, php string) error {
 	if err := siteuser.Check(env, user); err != nil {
 		return err
 	}
-	f, err := openFolders(env, true)
+	if err := checkLogs(env, domain); err != nil {
+		return err
+	}
+	f, err := openFolders(env)
 	if err != nil {
 		return err
 	}
@@ -68,16 +71,22 @@ func Write(env Env, domain, user, php string) error {
 
 // Enable links the vhost of domain into sites-enabled.
 //
-// D-30: the vhost file must be there. The link is made under a temp name and
-// renamed into place, so it is never half there. A link that is there
-// stays.
+// D-30: the site list must have VHOST, and the vhost file must be there. The
+// link is made under a temp name and renamed into place, so it is never
+// half there. A link that is there stays.
 func Enable(env Env, domain string) error {
-	_, _, _, done, err := lockDomain(env, domain)
+	_, _, s, done, err := lockDomain(env, domain)
 	if err != nil {
 		return err
 	}
 	defer done()
-	f, err := openFolders(env, true)
+	if !s.VHost {
+		return refusal.New("the site list has no vhost for %s: vhost-write first", domain)
+	}
+	if err := checkLogs(env, domain); err != nil {
+		return err
+	}
+	f, err := openFolders(env)
 	if err != nil {
 		return err
 	}
@@ -109,7 +118,7 @@ func Disable(env Env, domain string) error {
 		return err
 	}
 	defer done()
-	f, err := openFolders(env, false)
+	f, err := openFolders(env)
 	if err != nil {
 		return err
 	}
@@ -140,7 +149,7 @@ func Remove(env Env, domain string) error {
 		return err
 	}
 	defer done()
-	f, err := openFolders(env, false)
+	f, err := openFolders(env)
 	if err != nil {
 		return err
 	}
@@ -208,19 +217,34 @@ type folders struct {
 	available, enabled *trust.Dir
 }
 
-// openFolders opens nginx's folder and its two vhost folders. With logs,
-// nginx's log folder must be a trusted folder too.
-func openFolders(env Env, logs bool) (*folders, error) {
-	if logs {
-		// D-29: nginx opens the vhost's logs as root. Whoever owns the
-		// folder could swap a log for a link, so it is root's alone, not
-		// nginx's user's either.
-		dir, err := trust.Open(env.System.NginxLogs, env.System.UID)
-		if err != nil {
-			return nil, refusal.New("nginx's log folder: %v", err)
-		}
-		dir.Close()
+// checkLogs refuses when nginx's log folder isn't a trusted folder, or a log
+// the vhost of domain names is there and isn't a regular file.
+//
+// D-29: nginx opens the vhost's logs as root. Whoever owns the folder could
+// swap a log for a link, so it is root's alone, not nginx's user's either.
+func checkLogs(env Env, domain string) error {
+	dir, err := trust.Open(env.System.NginxLogs, env.System.UID)
+	if err != nil {
+		return refusal.New("nginx's log folder: %v", err)
 	}
+	defer dir.Close()
+	for _, name := range []string{domain + "-access.log", domain + "-error.log"} {
+		fi, err := dir.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return refusal.Of(err)
+		}
+		if !fi.Mode().IsRegular() {
+			return refusal.New("%s is not a regular file, refusing", filepath.Join(dir.Path(), name))
+		}
+	}
+	return nil
+}
+
+// openFolders opens nginx's folder and its two vhost folders.
+func openFolders(env Env) (*folders, error) {
 	dir, err := trust.Open(env.System.Nginx, env.System.UID)
 	if err != nil {
 		return nil, refusal.New("nginx's folder: %v", err)
