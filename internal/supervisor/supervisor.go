@@ -35,6 +35,9 @@ const (
 	ctl       = "/usr/bin/supervisorctl"
 	systemctl = "/usr/bin/systemctl"
 	run       = "/usr/bin/systemd-run"
+	// updateLimit is the most update may run: a worker's stopwaitsecs, an
+	// hour, and five minutes more. systemd stops a run that passes it.
+	updateLimit = "65min"
 )
 
 // OpenConfD opens Supervisor's conf.d, held open. Dir and conf.d must be
@@ -66,7 +69,7 @@ func openConfD(sys cmdenv.System) (*trust.Dir, error) {
 //
 // D-42: refused while UpdateUnit is active. supervisorctl reread runs through
 // the runner. supervisorctl update runs in UpdateUnit, a transient systemd
-// service with no time limit, and its output goes to the journal.
+// service limited to updateLimit, and its output goes to the journal.
 func Update(env Env) error {
 	if _, err := env.Programs.Run(isActive); err == nil {
 		return refusal.New("an update is still running (systemd unit %s), try again", UpdateUnit)
@@ -88,5 +91,6 @@ var (
 	// startUpdate starts supervisorctl update in UpdateUnit. --collect
 	// unloads the unit when it ends, failed too, so it never blocks the next
 	// one.
-	startUpdate = program.Program{Path: run, Args: []string{"--unit=" + UpdateUnit, "--collect", "--quiet", ctl, "update"}}
+	startUpdate = program.Program{Path: run, Args: []string{"--unit=" + UpdateUnit, "--collect", "--quiet",
+		"--property=RuntimeMaxSec=" + updateLimit, ctl, "update"}}
 )

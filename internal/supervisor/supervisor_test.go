@@ -15,7 +15,8 @@ var (
 	active   = program.Program{Path: "/usr/bin/systemctl", Args: []string{"is-active", "--quiet", "eehelper-supervisor-update.service"}}
 	reread   = program.Program{Path: "/usr/bin/supervisorctl", Args: []string{"reread"}}
 	startRun = program.Program{Path: "/usr/bin/systemd-run",
-		Args: []string{"--unit=eehelper-supervisor-update", "--collect", "--quiet", "/usr/bin/supervisorctl", "update"}}
+		Args: []string{"--unit=eehelper-supervisor-update", "--collect", "--quiet", "--property=RuntimeMaxSec=65min",
+			"/usr/bin/supervisorctl", "update"}}
 	// inactive is systemctl is-active's answer for a unit that doesn't run.
 	inactive = &program.Error{Path: "/usr/bin/systemctl", How: "exit status 3"}
 )
