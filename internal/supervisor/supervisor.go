@@ -34,12 +34,7 @@ const (
 // OpenConfD opens Supervisor's conf.d, held open. Dir and conf.d must be
 // trusted folders (D-13). Anything else is refused.
 func OpenConfD(sys cmdenv.System) (*trust.Dir, error) {
-	dir, err := trust.Open(sys.Supervisor, sys.UID)
-	if err == nil {
-		sub, serr := dir.Sub(ConfD, false)
-		dir.Close()
-		dir, err = sub, serr
-	}
+	dir, err := openConfD(sys)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, refusal.New("Supervisor is not installed: no %s/%s", Dir, ConfD)
@@ -47,6 +42,15 @@ func OpenConfD(sys cmdenv.System) (*trust.Dir, error) {
 		return nil, refusal.New("Supervisor: %v", err)
 	}
 	return dir, nil
+}
+
+func openConfD(sys cmdenv.System) (*trust.Dir, error) {
+	dir, err := trust.Open(sys.Supervisor, sys.UID)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Sub(ConfD, false)
 }
 
 // Update makes Supervisor read its programs again, and start, stop or

@@ -12,7 +12,7 @@ import (
 // file's. Supervisor would read that line as the whole command: no line
 // break, no %, no comment and nothing it strips but spaces at the ends.
 func FuzzCommand(f *testing.F) {
-	want := strings.Split(golden(f), "\n")
+	want := golden(f)
 	f.Add([]byte(command + "\n"))
 	f.Add([]byte("php a\nuser=root"))
 	f.Add([]byte("php a\rdirectory=/"))
@@ -39,18 +39,9 @@ func FuzzCommand(f *testing.F) {
 		if strings.Contains(cmd, " ;") || strings.Contains(cmd, " #") {
 			t.Fatalf("%q: took a comment", data)
 		}
-		got := strings.Split(string(Text("shop_example", "queue", dir, "2", cmd)), "\n")
-		if len(got) != len(want) {
-			t.Fatalf("%q: %d lines, not %d", data, len(got), len(want))
-		}
-		for i := range want {
-			exp := want[i]
-			if strings.HasPrefix(exp, "command=") {
-				exp = "command=" + cmd
-			}
-			if got[i] != exp {
-				t.Fatalf("%q: line %d is %q, not %q", data, i+1, got[i], exp)
-			}
+		got := string(Text("shop_example", "queue", dir, "2", cmd))
+		if exp := strings.Replace(want, "\ncommand="+command+"\n", "\ncommand="+cmd+"\n", 1); got != exp {
+			t.Fatalf("%q:\n%s", data, got)
 		}
 	})
 }

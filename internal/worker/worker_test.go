@@ -270,8 +270,8 @@ func TestWriteRefused(t *testing.T) {
 		stdin     string
 		setup     func(s *server)
 	}{
-		{"a user not listed", "shop_other", dir, command, func(*server) {}},
-		{"the deploy user", "deploy", dir, command, func(*server) {}},
+		{"a user not listed", "shop_other", dir, command, nil},
+		{"the deploy user", "deploy", dir, command, nil},
 		{"no site list", "shop_example", dir, command, func(s *server) {
 			if err := os.RemoveAll(s.listDir()); err != nil {
 				s.t.Fatal(err)
@@ -283,18 +283,18 @@ func TestWriteRefused(t *testing.T) {
 		{"nginx running as the site user", "shop_example", dir, command, func(s *server) {
 			s.write(filepath.Join(s.sys.Nginx, nginx.Conf), "user shop_example;\n")
 		}},
-		{"a directory of another domain", "shop_example", "/srv/sites/shop_example/other.example/current", command, func(*server) {}},
-		{"a directory of another site", "shop_example", "/srv/sites/blog_example/blog.example/current", command, func(*server) {}},
-		{"the site's folder itself", "shop_example", "/srv/sites/shop_example/shop.example", command, func(*server) {}},
-		{"the site user's home", "shop_example", "/srv/sites/shop_example/current", command, func(*server) {}},
-		{"a directory outside the homes", "shop_example", "/etc", command, func(*server) {}},
-		{"a directory with ..", "shop_example", "/srv/sites/shop_example/shop.example/../../blog_example/blog.example", command, func(*server) {}},
-		{"a directory with .", "shop_example", "/srv/sites/shop_example/shop.example/./current", command, func(*server) {}},
-		{"a directory ending in /", "shop_example", dir + "/", command, func(*server) {}},
-		{"a directory with //", "shop_example", "/srv/sites/shop_example/shop.example//current", command, func(*server) {}},
-		{"an empty command", "shop_example", dir, "", func(*server) {}},
-		{"two lines", "shop_example", dir, "php a\nphp b\n", func(*server) {}},
-		{"a %", "shop_example", dir, "php artisan %(ENV_HOME)s", func(*server) {}},
+		{"a directory of another domain", "shop_example", "/srv/sites/shop_example/other.example/current", command, nil},
+		{"a directory of another site", "shop_example", "/srv/sites/blog_example/blog.example/current", command, nil},
+		{"the site's folder itself", "shop_example", "/srv/sites/shop_example/shop.example", command, nil},
+		{"the site user's home", "shop_example", "/srv/sites/shop_example/current", command, nil},
+		{"a directory outside the homes", "shop_example", "/etc", command, nil},
+		{"a directory with ..", "shop_example", "/srv/sites/shop_example/shop.example/../../blog_example/blog.example", command, nil},
+		{"a directory with .", "shop_example", "/srv/sites/shop_example/shop.example/./current", command, nil},
+		{"a directory ending in /", "shop_example", dir + "/", command, nil},
+		{"a directory with //", "shop_example", "/srv/sites/shop_example/shop.example//current", command, nil},
+		{"an empty command", "shop_example", dir, "", nil},
+		{"two lines", "shop_example", dir, "php a\nphp b\n", nil},
+		{"a %", "shop_example", dir, "php artisan %(ENV_HOME)s", nil},
 		{"no Supervisor", "shop_example", dir, command, func(s *server) {
 			if err := os.RemoveAll(s.sys.Supervisor); err != nil {
 				s.t.Fatal(err)
@@ -332,7 +332,9 @@ func TestWriteRefused(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newServer(t)
-			c.setup(s)
+			if c.setup != nil {
+				c.setup(s)
+			}
 			before := snapshot(t, s)
 			err := Write(s.env(c.stdin), c.user, "queue", c.directory, "2")
 			if !refusal.Is(err) {
@@ -413,9 +415,12 @@ func TestRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.write(filepath.Join(s.siteLogs(), "shop_example-queue.log"), "a line\n")
-	keep := []string{"other.conf", "shop_example-horizon.conf", "blog_example-queue.conf", "shop_example-queue.conf.bak"}
-	for _, name := range keep[1:] {
-		s.write(filepath.Join(s.confD(), name), "[program:x]\n")
+	// Sorted, as os.ReadDir gives them. other.conf is there already.
+	keep := []string{"blog_example-queue.conf", "other.conf", "shop_example-horizon.conf", "shop_example-queue.conf.bak"}
+	for _, name := range keep {
+		if name != "other.conf" {
+			s.write(filepath.Join(s.confD(), name), "[program:x]\n")
+		}
 	}
 	s.stdout.Reset()
 	if err := Remove(s.env(""), "shop_example", "queue"); err != nil {
@@ -432,7 +437,7 @@ func TestRemove(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if want := []string{"blog_example-queue.conf", "other.conf", "shop_example-horizon.conf", "shop_example-queue.conf.bak"}; !reflect.DeepEqual(names, want) {
+	if !reflect.DeepEqual(names, keep) {
 		t.Fatalf("conf.d holds %q", names)
 	}
 	if got := s.read(filepath.Join(s.siteLogs(), "shop_example-queue.log")); got != "a line\n" {
@@ -462,7 +467,7 @@ func TestRemoveRefused(t *testing.T) {
 		user  string
 		setup func(s *server)
 	}{
-		{"a user not listed", "shop_other", func(*server) {}},
+		{"a user not listed", "shop_other", nil},
 		{"an account in another group", "shop_example", func(s *server) {
 			s.write(filepath.Join(s.sys.Etc, accounts.Group), s.group("sudo:x:27:shop_example\n"))
 		}},
@@ -484,7 +489,9 @@ func TestRemoveRefused(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newServer(t)
 			s.write(s.program(), golden(t))
-			c.setup(s)
+			if c.setup != nil {
+				c.setup(s)
+			}
 			before := snapshot(t, s)
 			err := Remove(s.env(""), c.user, "queue")
 			if !refusal.Is(err) {

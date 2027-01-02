@@ -35,6 +35,11 @@ func Program(user, name string) string { return user + "-" + name }
 // file is the program's file name in conf.d.
 func file(user, name string) string { return Program(user, name) + ".conf" }
 
+// File is the program file of the worker name of the site user user.
+func File(user, name string) string {
+	return supervisor.Dir + "/" + supervisor.ConfD + "/" + file(user, name)
+}
+
 // Log is the log of the worker name of the site user user.
 func Log(user, name string) string {
 	return supervisor.LogDir + "/" + supervisor.Sites + "/" + user + "/" + Program(user, name) + ".log"
@@ -71,16 +76,17 @@ func Write(env Env, user, name, directory, processes string) error {
 		return err
 	}
 	defer conf.Close()
-	if _, err := conf.Regular(file(user, name)); err != nil {
+	f := file(user, name)
+	if _, err := conf.Regular(f); err != nil {
 		return refusal.Of(err)
 	}
 	if err := makeLogs(env.System, user, account.GID); err != nil {
 		return err
 	}
-	if err := conf.WriteFile(file(user, name), Text(user, name, directory, processes, command), 0o644); err != nil {
+	if err := conf.WriteFile(f, Text(user, name, directory, processes, command), 0o644); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(env.Stdout, "written: worker %s/%s/%s for site user %s\n", supervisor.Dir, supervisor.ConfD, file(user, name), user)
+	_, err = fmt.Fprintf(env.Stdout, "written: worker %s for site user %s\n", File(user, name), user)
 	return err
 }
 
@@ -129,19 +135,19 @@ func Remove(env Env, user, name string) error {
 		return err
 	}
 	defer conf.Close()
-	there, err := conf.Regular(file(user, name))
+	f := file(user, name)
+	there, err := conf.Regular(f)
 	if err != nil {
 		return refusal.Of(err)
 	}
-	path := supervisor.Dir + "/" + supervisor.ConfD + "/" + file(user, name)
 	if !there {
-		_, err := fmt.Fprintf(env.Stdout, "no worker %s, nothing changed\n", path)
+		_, err := fmt.Fprintf(env.Stdout, "no worker %s, nothing changed\n", File(user, name))
 		return err
 	}
-	if err := conf.Remove(file(user, name)); err != nil {
+	if err := conf.Remove(f); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(env.Stdout, "removed: worker %s\n", path)
+	_, err = fmt.Fprintf(env.Stdout, "removed: worker %s\n", File(user, name))
 	return err
 }
 
