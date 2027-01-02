@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/eeploi/eehelper/internal/argtype"
+	"github.com/eeploi/eehelper/internal/cron"
 	"github.com/eeploi/eehelper/internal/nginx"
 	"github.com/eeploi/eehelper/internal/php"
 	"github.com/eeploi/eehelper/internal/trust"
@@ -39,6 +40,9 @@ type Site struct {
 	// PHP is the PHP version of the site's pool, once php-pool-write wrote
 	// it: the line POOL=<the pool file of the user for that version>.
 	PHP string
+	// Scheduler is set once scheduler-write wrote the site's cron file: the
+	// line SCHEDULER=<the cron file of the user>.
+	Scheduler bool
 }
 
 // Parse reads the list file of the site user user.
@@ -47,7 +51,7 @@ type Site struct {
 // start with # are skipped. Every other line is KEY=value with a known key,
 // each at most once, its value checked: DOMAIN a domain, HOME the user's
 // home, VHOST the vhost file of DOMAIN, POOL the user's pool file for a PHP
-// version. DOMAIN and HOME must be there.
+// version, SCHEDULER the user's cron file. DOMAIN and HOME must be there.
 func Parse(user string, data []byte) (Site, error) {
 	if len(data) > MaxSize {
 		return Site{}, fmt.Errorf("larger than %d bytes", MaxSize)
@@ -71,8 +75,10 @@ func Parse(user string, data []byte) (Site, error) {
 			valid, vhost, s.VHost = true, value, true
 		case "POOL":
 			s.PHP, valid = poolVersion(user, value)
+		case "SCHEDULER":
+			valid, s.Scheduler = value == cron.SchedulerFile(user), true
 		default:
-			return Site{}, fmt.Errorf("line %d is not DOMAIN=<domain>, HOME=%s, VHOST=<file> or POOL=<file>", i+1, Home(user))
+			return Site{}, fmt.Errorf("line %d is not DOMAIN=<domain>, HOME=%s, VHOST=<file>, POOL=<file> or SCHEDULER=<file>", i+1, Home(user))
 		}
 		if !valid {
 			return Site{}, fmt.Errorf("line %d: %s is not valid", i+1, key)
@@ -101,6 +107,9 @@ func (s Site) Format(user string) []byte {
 	}
 	if s.PHP != "" {
 		text += "POOL=" + php.PoolFile(s.PHP, user) + "\n"
+	}
+	if s.Scheduler {
+		text += "SCHEDULER=" + cron.SchedulerFile(user) + "\n"
 	}
 	return []byte(text)
 }

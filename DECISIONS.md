@@ -187,8 +187,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-21: The site list
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #4. From the bash helper's site registry. `VHOST` in PR #6. `POOL` in PR #8.
-- **What:** root keeps one file per site user, `/etc/eehelper/sites/<user>`, mode 644. The folder is 755 and made when missing. Both are read and written through `internal/trust` (D-13, D-15). A file holds `KEY=value` lines, parsed like the config (D-14). `DOMAIN` (a domain, D-17) and `HOME` (`/srv/sites/<user>`) are each there once. `VHOST`, once `vhost-write` wrote the vhost, is there once too, and must be `/etc/nginx/sites-available/<domain>` of its `DOMAIN` (D-27). `POOL`, once `php-pool-write` wrote the pool, is there once too, and must be `/etc/php/<version>/fpm/pool.d/<user>.conf` of its own user, with a PHP version (D-35). Later commands add their own keys. Any other line is refused. A name in the folder that starts with `.` is skipped: the lock and temp files. Any other name must be a site user's, with a file that reads, or every command that reads the list refuses. A writer holds a lock on `.lock` in the folder, from its domain check until its change is done.
+- **Decided:** 2027-01-01, PR #4. From the bash helper's site registry. `VHOST` in PR #6. `POOL` in PR #8. `SCHEDULER` in PR #10.
+- **What:** root keeps one file per site user, `/etc/eehelper/sites/<user>`, mode 644. The folder is 755 and made when missing. Both are read and written through `internal/trust` (D-13, D-15). A file holds `KEY=value` lines, parsed like the config (D-14). `DOMAIN` (a domain, D-17) and `HOME` (`/srv/sites/<user>`) are each there once. `VHOST`, once `vhost-write` wrote the vhost, is there once too, and must be `/etc/nginx/sites-available/<domain>` of its `DOMAIN` (D-27). `POOL`, once `php-pool-write` wrote the pool, is there once too, and must be `/etc/php/<version>/fpm/pool.d/<user>.conf` of its own user, with a PHP version (D-35). `SCHEDULER`, once `scheduler-write` wrote the cron file, is there once too, and must be `/etc/cron.d/site-<user>` of its own user (D-43). Later commands add their own keys. Any other line is refused. A name in the folder that starts with `.` is skipped: the lock and temp files. Any other name must be a site user's, with a file that reads, or every command that reads the list refuses. A writer holds a lock on `.lock` in the folder, from its domain check until its change is done.
 - **Why:** the list says which site users were made, and for which domain. Two calls at once can't list one domain twice. Only root writes the folder, so a file that doesn't read is damage: a guess would be worse than a stop.
 - **Where:** `internal/sites/sites.go`, `internal/siteuser/create.go`
 
@@ -373,3 +373,28 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Why:** another site user's worker has another name, so `supervisor-remove` can't reach it. At `update`, Supervisor starts, stops and restarts only what changed, so one call after several changes is enough. `update` waits while a changed or removed worker stops, and a queue worker finishes its job first, for up to `stopwaitsecs`, an hour. The caller doesn't wait for that, and the limit lets one worker's whole stop finish. No program root starts runs without a limit (D-19), so an update that hangs doesn't keep every site's next one refused. An error in a program still comes back at once, from `reread`.
 - **Accepted:** the caller doesn't see `update`'s output, or whether it failed: both are in the journal. A call while an update still runs is refused, and its change waits until the app calls again. A worker that stops slowly holds up every site's next update, for up to an hour per stop. A run cut off after 65 minutes leaves its change, such as a stopped worker, until the next `supervisor-update`. Several slow stops in one run can pass the limit, and the workers not yet done wait too. A worker still stopping after a cut-off makes the next `update` fail at it and skip the workers after it, until it has stopped. The caller sees none of this. The check lets through what it doesn't see as running, such as a unit still stopping or a second call started during `reread`. systemd then starts no second unit, and the call fails at `systemd-run`, exit 1.
 - **Where:** `internal/worker/worker.go`, `internal/supervisor/supervisor.go`
+
+## D-43: Where a site's scheduler lives
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #10. From the bash helper's `cron-write` and `cron-remove`.
+- **What:** a site's scheduler has the cron file `/etc/cron.d/site-<user>`. Each later cron job gets a file of its own, `/etc/cron.d/site-<user>-<name>`, beside the scheduler's. A site user's name has no `-`, so the two never meet. `/etc/cron.d` must be a trusted folder (D-13). Without it, cron counts as not installed, and both commands refuse. Everything goes through `internal/trust`. `scheduler-write` and `scheduler-remove` take only a site user on the site list, with the checks of D-22. They hold the list's lock from that check until their change is done, and read every list file (D-21). The site list gets `SCHEDULER` once the file is written.
+- **Why:** cron's root process reads the file and runs its line as the user it names, so only root may change it or its folder. cron skips a name in `cron.d` with a dot, and a site user's name has none. The `site-` prefix keeps the name clear of a package's own file, since some have an `_` too. The bash helper's `crontab-remove-lines` and `crontab-restore` were for take-overs, so they don't return.
+- **Where:** `internal/cron/cron.go`, `internal/scheduler/scheduler.go`, `internal/siteuser/siteuser.go`
+
+## D-44: scheduler-write builds its own line
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #10. From the bash helper's `cron-write`, stricter.
+- **What:** `scheduler-write <user> <php-version>` reads no stdin. PHP's CLI for that version, `/usr/bin/php<version>`, must be a trusted file in a trusted folder (D-13), or it refuses. Every check comes first. Then the cron file, written whole (D-15), mode 644, from the one text in the code. A cron file there already must be a regular file. The only values in it are the checked user and PHP version (D-17), and the domain the list has for that user. Its line is `* * * * * <user> /usr/bin/php<version> /srv/sites/<user>/<domain>/current/artisan schedule:run > /dev/null 2>&1`. The first line says eehelper wrote the file and it must not be edited. The file ends with a line feed. A write's temp name starts with a dot, so cron never reads a half-written file. Then the site list gets `SCHEDULER`. cron reads `cron.d` again by itself, with no reload.
+- **Why:** the bash helper took the line on stdin and matched it against this same fixed line. Built here, no text from the caller reaches cron. The values hold no space, `%`, line break or character the shell reads, so cron and the shell run exactly this line, as the site user. cron skips a last line without a line feed.
+- **Accepted:** the version isn't checked against the site's pool. A server has one PHP version, the setup's.
+- **Where:** `internal/scheduler/scheduler.go`, `internal/scheduler/text.go`, `internal/php/php.go`
+
+## D-45: scheduler-remove
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #10. From the bash helper's `cron-remove`.
+- **What:** `scheduler-remove <user>` takes away only `/etc/cron.d/site-<user>`, with the checks of D-43, and clears `SCHEDULER`. A file that is there must be a regular file. When neither the file nor `SCHEDULER` is there, nothing changes. One without the other is put right: both go.
+- **Why:** another site user's file, or a later cron job's, has another name, so `scheduler-remove` can't reach it. A call that stopped between the file and the list is finished by the next one.
+- **Where:** `internal/scheduler/scheduler.go`

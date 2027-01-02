@@ -32,6 +32,8 @@ PHP-FPM needs `/etc/php/<version>/fpm/pool.d`, root's and not writable by group 
 
 Workers need Supervisor, with a config that includes `/etc/supervisor/conf.d/*.conf`. `/etc/supervisor`, `conf.d` and `/var/log/supervisor` must be root's, not writable by group or others. Each worker runs as its site user. `supervisor-update` hands `supervisorctl update` to systemd and returns at once. Its output is in the journal: `journalctl -u eehelper-supervisor-update`.
 
+The scheduler needs cron, with `/etc/cron.d` root's and not writable by group or others, and PHP's CLI, `/usr/bin/php<version>`. `scheduler-write` writes each site's `artisan schedule:run` line, run every minute as its site user.
+
 ## Build
 
 You need git and Go 1.21 or newer. Go fetches the version that `go.mod` pins.

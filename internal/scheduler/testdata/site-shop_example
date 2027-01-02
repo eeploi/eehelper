@@ -1,0 +1,2 @@
+# Written by eehelper (scheduler-write). Do not edit: eehelper writes this file whole.
+* * * * * shop_example /usr/bin/php8.4 /srv/sites/shop_example/shop.example/current/artisan schedule:run > /dev/null 2>&1

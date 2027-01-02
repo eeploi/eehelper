@@ -14,6 +14,7 @@ import (
 	"github.com/eeploi/eehelper/internal/argtype"
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/config"
+	"github.com/eeploi/eehelper/internal/cron"
 	"github.com/eeploi/eehelper/internal/nginx"
 	"github.com/eeploi/eehelper/internal/php"
 	"github.com/eeploi/eehelper/internal/refusal"
@@ -50,6 +51,8 @@ func Real(uid int) System {
 		Setfacl:   setfacl,
 		PHP:       php.Dir,
 		Sbin:      php.Sbin,
+		Bin:       php.Bin,
+		CronD:     cron.Dir,
 
 		Supervisor:     supervisor.Dir,
 		SupervisorLogs: supervisor.LogDir,
@@ -245,6 +248,7 @@ func LockDomain(sys System, domain string) (list *sites.List, user string, s sit
 // D-35: php-pool-write holds the lock from this check until its change is
 // done. Every list file is read, as for a domain (D-21).
 // D-39: so do supervisor-write and supervisor-remove.
+// D-43: and scheduler-write and scheduler-remove.
 func LockUser(sys System, user string) (list *sites.List, s sites.Site, done func(), err error) {
 	notListed := userNotListed(user)
 	list, done, err = lockList(sys, notListed)
