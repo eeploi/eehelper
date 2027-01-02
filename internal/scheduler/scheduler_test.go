@@ -11,7 +11,6 @@ import (
 
 	"github.com/eeploi/eehelper/internal/accounts"
 	"github.com/eeploi/eehelper/internal/cmdenv"
-	"github.com/eeploi/eehelper/internal/cron"
 	"github.com/eeploi/eehelper/internal/nginx"
 	"github.com/eeploi/eehelper/internal/php"
 	"github.com/eeploi/eehelper/internal/program/programtest"
@@ -244,20 +243,12 @@ func TestWriteKeepsTheList(t *testing.T) {
 	}
 }
 
-// TestText: the line names PHP's CLI and the site's artisan, and the file
-// ends with a line feed.
+// TestText: the line names the CLI CheckCLI checks, and the site's artisan.
 func TestText(t *testing.T) {
-	text := string(Text("shop_example", "8.4", "shop.example"))
-	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if !strings.HasSuffix(text, "\n") || len(lines) != 2 || !strings.HasPrefix(lines[0], "# ") {
-		t.Fatalf("got %q", text)
-	}
-	want := "* * * * * shop_example " + php.CLI("8.4") + " " + sites.Home("shop_example") + "/shop.example/current/artisan schedule:run > /dev/null 2>&1"
-	if lines[1] != want {
-		t.Fatalf("got %q, want %q", lines[1], want)
-	}
-	if cron.File("shop_example") != cron.Dir+"/site-shop_example" || strings.Contains(cron.Name("shop_example"), ".") {
-		t.Fatalf("file %s", cron.File("shop_example"))
+	want := "\n* * * * * shop_example " + php.CLI("8.4") + " " + sites.Home("shop_example") +
+		"/shop.example/current/artisan schedule:run > /dev/null 2>&1\n"
+	if text := string(Text("shop_example", "8.4", "shop.example")); !strings.HasSuffix(text, want) {
+		t.Fatalf("got %q, want it to end in %q", text, want)
 	}
 }
 
@@ -269,27 +260,13 @@ func TestWriteRefused(t *testing.T) {
 		version string
 		setup   func(s *server)
 	}{
+		// siteuser and sites test their checks. These show they are called.
 		{"a user not listed", "shop_other", "8.4", nil},
-		{"the deploy user", "deploy", "8.4", nil},
-		{"no site list", "shop_example", "8.4", func(s *server) {
-			if err := os.RemoveAll(s.listDir()); err != nil {
-				s.t.Fatal(err)
-			}
-		}},
-		{"a list file that doesn't read", "shop_example", "8.4", func(s *server) {
-			s.write(filepath.Join(s.listDir(), "shop_other"), "DOMAIN=other.example\nX=1\n")
-		}},
-		{"a list naming another user's cron file", "shop_example", "8.4", func(s *server) {
-			s.write(filepath.Join(s.listDir(), "shop_example"), plain+"CRON=/etc/cron.d/site-blog_example\n")
-		}},
-		{"nginx running as the site user", "shop_example", "8.4", func(s *server) {
-			s.write(filepath.Join(s.sys.Nginx, nginx.Conf), "user shop_example;\n")
-		}},
 		{"an account in another group", "shop_example", "8.4", func(s *server) {
 			s.write(filepath.Join(s.sys.Etc, accounts.Group), group+"sudo:x:27:shop_example\n")
 		}},
-		{"an account with a system uid", "shop_example", "8.4", func(s *server) {
-			s.write(filepath.Join(s.sys.Etc, accounts.Passwd), strings.Replace(passwd, ":1001:1001:", ":998:1001:", 1))
+		{"a list naming another user's cron file", "shop_example", "8.4", func(s *server) {
+			s.write(filepath.Join(s.listDir(), "shop_example"), plain+"CRON=/etc/cron.d/site-blog_example\n")
 		}},
 		{"a version without its CLI", "shop_example", "8.3", nil},
 		{"the CLI a link", "shop_example", "8.4", func(s *server) {

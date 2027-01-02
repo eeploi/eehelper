@@ -129,6 +129,7 @@ jobs:
           php=$(dpkg-query -W -f '${Depends}\n' php-fpm | sed -n 's/^.*php\([0-9]\.[0-9]\)-fpm.*$/\1/p')
           [[ $php =~ ^[0-9]\.[0-9]$ ]] || { echo "no PHP-FPM version: $php"; exit 1; }
           echo "PHP-FPM $php"
+          echo "PHP=$php" >> "$GITHUB_ENV"
           # The setup's part: the config, nginx.conf reading sites-enabled, the
           # log folder root's, and nginx and PHP-FPM running.
           sudo install -d -m 755 /srv /etc/eehelper /etc/nginx/sites-available /etc/nginx/sites-enabled
@@ -300,7 +301,6 @@ jobs:
       - name: The scheduler on a real cron
         run: |
           bin=$PWD/dist/eehelper-linux-$ARCH
-          php=$(dpkg-query -W -f '${Depends}\n' php-fpm | sed -n 's/^.*php\([0-9]\.[0-9]\)-fpm.*$/\1/p')
           file=/etc/cron.d/site-shop_example
           ran=/srv/sites/shop_example/shop.example/cron-ran
           sudo systemctl start cron
@@ -314,8 +314,8 @@ jobs:
           PHP
           SCRIPT
 
-          sudo "$bin" cron-write shop_example "$php"
-          sed "s/8\.4/$php/" internal/scheduler/testdata/site-shop_example | cmp - "$file"
+          sudo "$bin" cron-write shop_example "$PHP"
+          sed "s/8\.4/$PHP/" internal/scheduler/testdata/site-shop_example | cmp - "$file"
           [ "$(stat -c '%a %U' "$file")" = "644 root" ]
           grep -qx "CRON=$file" /etc/eehelper/sites/shop_example
           # A version without its CLI is refused: exit 64.
