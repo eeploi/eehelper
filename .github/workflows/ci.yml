@@ -51,9 +51,9 @@ jobs:
           [ "$(GOTOOLCHAIN=local go env GOVERSION)" = "go${{ steps.toolchain.outputs.go }}" ]
       # The server's nginx: 1.30 from nginx.org, with its signing key
       # (8540A6F18833A80E9C1653A42FD21310B49F6B46) in .github/nginx.asc.
-      # The runner's own nginx goes first. PHP-FPM and Supervisor are the
-      # runner's Ubuntu's.
-      - name: Install minisign, acl, nginx, PHP-FPM and Supervisor
+      # The runner's own nginx goes first. PHP-FPM, PHP's CLI, Supervisor and
+      # cron are the runner's Ubuntu's.
+      - name: Install minisign, acl, nginx, PHP, Supervisor and cron
         run: |
           old=$( { dpkg-query -W -f '${binary:Package} ${db:Status-Status}\n' 'nginx*' 2> /dev/null || true; } | awk '$2 == "installed" {print $1}')
           [ -z "$old" ] || sudo apt-get purge -y $old
@@ -63,7 +63,7 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/nginx.sources > /dev/null
           printf 'Package: nginx\nPin: version 1.30.*\nPin-Priority: 990\n' | sudo tee /etc/apt/preferences.d/nginx.pref > /dev/null
           sudo apt-get update
-          sudo apt-get install -y minisign acl nginx php-fpm supervisor
+          sudo apt-get install -y minisign acl nginx php-fpm php-cli supervisor cron
           /usr/sbin/nginx -v
       - name: gofmt
         run: |
@@ -293,6 +293,44 @@ jobs:
           grep -q 'shop_example-queue: added process group' <<< "$(sudo journalctl -u eehelper-supervisor-update --no-pager)"
           # The log stays. Only root and the site user can reach its folder.
           sudo test -f "$log"
+
+      # The scheduler commands through sudo, as the deploy user, on that
+      # cron, for the site user of the steps above: the written file is the
+      # golden file, and cron runs the site's artisan as the site user.
+      - name: The scheduler on a real cron
+        run: |
+          bin=$PWD/dist/eehelper-linux-$ARCH
+          php=$(dpkg-query -W -f '${Depends}\n' php-fpm | sed -n 's/^.*php\([0-9]\.[0-9]\)-fpm.*$/\1/p')
+          file=/etc/cron.d/site-shop_example
+          ran=/srv/sites/shop_example/shop.example/cron-ran
+          sudo systemctl start cron
+          # The site user puts a small artisan in place. It writes the uid it
+          # runs as and its arguments to a file in the site's folder.
+          sudo "$bin" run-as shop_example << 'SCRIPT'
+          cat > "$HOME/shop.example/current/artisan" << 'PHP'
+          <?php
+          preg_match('/^Uid:\s+(\d+)/m', file_get_contents('/proc/self/status'), $m);
+          file_put_contents(__DIR__ . '/../cron-ran', $m[1] . ' ' . implode(' ', array_slice($argv, 1)) . "\n");
+          PHP
+          SCRIPT
+
+          sudo "$bin" cron-write shop_example "$php"
+          sed "s/8\.4/$php/" internal/scheduler/testdata/site-shop_example | cmp - "$file"
+          [ "$(stat -c '%a %U' "$file")" = "644 root" ]
+          grep -qx "CRON=$file" /etc/eehelper/sites/shop_example
+          # A version without its CLI is refused: exit 64.
+          code=0
+          sudo "$bin" cron-write shop_example 9.9 || code=$?
+          [ "$code" = 64 ]
+          # cron reads cron.d again at the next minute, and runs the line then.
+          for _ in $(seq 90); do sudo test -f "$ran" && break; sleep 1; done
+          sudo test -f "$ran" || { sudo journalctl -u cron --no-pager | tail -n 20; exit 1; }
+          [ "$(sudo stat -c '%U' "$ran")" = shop_example ]
+          [ "$(sudo cat "$ran")" = "$(id -u shop_example) schedule:run" ]
+
+          sudo "$bin" cron-remove shop_example
+          [ ! -e "$file" ]
+          [ -z "$(grep '^CRON=' /etc/eehelper/sites/shop_example || true)" ]
 
   govulncheck:
     runs-on: ubuntu-24.04

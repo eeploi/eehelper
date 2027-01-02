@@ -35,6 +35,8 @@ type System struct {
 	Setfacl   string // setfacl, which must be there
 	PHP       string // the folder with a folder per PHP version
 	Sbin      string // the folder with php-fpm<version>, which must be there
+	Bin       string // the folder with php<version>, PHP's CLI
+	CronD     string // cron's folder of system crontabs
 	// Supervisor is Supervisor's folder, with conf.d.
 	Supervisor string
 	// SupervisorLogs is the folder Supervisor writes its logs to.

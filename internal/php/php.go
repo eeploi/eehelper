@@ -1,4 +1,5 @@
-// Package php holds where PHP-FPM lives, and the command php-fpm-reload.
+// Package php holds where PHP-FPM and PHP's CLI live, and the command
+// php-fpm-reload.
 //
 // D-35: a site's pool is /etc/php/<version>/fpm/pool.d/<user>.conf. PHP-FPM
 // counts as installed for a version when /etc/php, the version's folder, its
@@ -26,7 +27,30 @@ const (
 	Dir = "/etc/php"
 	// Sbin holds php-fpm<version>.
 	Sbin = "/usr/sbin"
+	// Bin holds php<version>, PHP's CLI.
+	Bin = "/usr/bin"
 )
+
+// CLI is PHP's CLI, for version v.
+func CLI(v string) string { return Bin + "/php" + v }
+
+// CheckCLI refuses version v unless its CLI is there.
+//
+// D-44: /usr/bin/php<version> is a trusted file (D-13), in a trusted folder.
+func CheckCLI(sys cmdenv.System, v string) error {
+	bin, err := trust.Open(sys.Bin, sys.UID)
+	if err == nil {
+		err = bin.CheckFile("php" + v)
+		bin.Close()
+	}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return refusal.New("PHP %s's CLI is not installed: no %s", v, CLI(v))
+	case err != nil:
+		return refusal.New("PHP %s's CLI: %v", v, err)
+	}
+	return nil
+}
 
 // PoolName is the pool file's name in pool.d, for the site user user. A
 // site user's name has an _, so it is never the stock www.conf.
