@@ -141,47 +141,45 @@ func checkAccount(a accounts.Accounts, user string) error {
 // D-22: a site user has a name checkName takes, a list file, and an account
 // checkAccount takes. Each failed check is a refusal.
 func siteUser(env Env, user string) (sites.Site, error) {
-	if err := CheckName(env, user); err != nil {
-		return sites.Site{}, err
+	sys := env.System
+	if _, err := checkName(env, user); err != nil {
+		return sites.Site{}, refuse(err)
 	}
-	list, err := OpenList(env.System, false)
+	notListed := refusal.New("%s is not a site user: not in the site list", user)
+	list, err := OpenList(sys, false)
 	if errors.Is(err, fs.ErrNotExist) {
-		return sites.Site{}, NotListed(user)
+		return sites.Site{}, notListed
 	}
 	if err != nil {
 		return sites.Site{}, refusal.New("site list: %v", err)
 	}
 	defer list.Close()
-	return Listed(env, list, user)
-}
-
-// CheckName refuses a name no site user may have (D-22).
-func CheckName(env Env, user string) error {
-	_, err := checkName(env, user)
-	return refuse(err)
-}
-
-// NotListed is the refusal for a user that isn't in the site list.
-func NotListed(user string) error {
-	return refusal.New("%s is not a site user: not in the site list", user)
-}
-
-// Listed reads the list file of user from list, checks its account and
-// returns its site, as siteUser does after CheckName. A caller that writes
-// the file back holds the list's lock.
-func Listed(env Env, list *sites.List, user string) (sites.Site, error) {
 	s, err := list.Read(user)
 	if errors.Is(err, fs.ErrNotExist) {
-		return sites.Site{}, NotListed(user)
+		return sites.Site{}, notListed
 	}
 	if err != nil {
 		return sites.Site{}, refusal.New("site list: %v", err)
 	}
+	return s, loadAccount(env, user)
+}
+
+// Check checks the name and the account of user, a site user the caller
+// found in the site list (D-22). Each failed check is a refusal.
+func Check(env Env, user string) error {
+	if _, err := checkName(env, user); err != nil {
+		return refuse(err)
+	}
+	return loadAccount(env, user)
+}
+
+// loadAccount reads passwd and group, and checks the account of user.
+func loadAccount(env Env, user string) error {
 	a, err := accounts.Load(env.System.Etc, env.System.UID)
 	if err == nil {
 		err = checkAccount(a, user)
 	}
-	return s, refuse(err)
+	return refuse(err)
 }
 
 // OpenList opens the site list in the trusted config folder. With create, a

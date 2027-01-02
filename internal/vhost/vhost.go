@@ -13,8 +13,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
@@ -33,29 +31,18 @@ type Env = cmdenv.Env
 // D-27: domain must be the one listed for user, a site user (D-22). The
 // file is the one text in the code, 644. The site list gets VHOST.
 func Write(env Env, domain, user, php string) error {
-	if err := siteuser.CheckName(env, user); err != nil {
-		return err
-	}
-	list, done, err := lockList(env, siteuser.NotListed(user))
+	list, owner, s, done, err := lockDomain(env, domain)
 	if err != nil {
 		return err
 	}
 	defer done()
-	owner, _, err := listed(list, domain)
-	if err != nil {
-		return err
-	}
 	if owner != user {
 		return refusal.New("%s is listed for site user %s, not %s", domain, owner, user)
 	}
-	s, err := siteuser.Listed(env, list, user)
-	if err != nil {
+	if err := siteuser.Check(env, user); err != nil {
 		return err
 	}
-	if err := checkLogs(env); err != nil {
-		return err
-	}
-	f, err := openFolders(env)
+	f, err := openFolders(env, true)
 	if err != nil {
 		return err
 	}
@@ -82,31 +69,31 @@ func Write(env Env, domain, user, php string) error {
 // Enable links the vhost of domain into sites-enabled.
 //
 // D-30: the vhost file must be there. The link is made under a temp name and
-// renamed into place, so it is never half there.
+// renamed into place, so it is never half there. A link that is there
+// stays.
 func Enable(env Env, domain string) error {
-	list, done, err := lockList(env, notListed(domain))
+	_, _, _, done, err := lockDomain(env, domain)
 	if err != nil {
 		return err
 	}
 	defer done()
-	if _, _, err := listed(list, domain); err != nil {
-		return err
-	}
-	if err := checkLogs(env); err != nil {
-		return err
-	}
-	f, err := openFolders(env)
+	f, err := openFolders(env, true)
 	if err != nil {
 		return err
 	}
 	defer f.close()
-	if _, err := f.linked(domain); err != nil {
+	linked, err := f.linked(domain)
+	if err != nil {
 		return err
 	}
 	if err := f.available.CheckFile(domain); err != nil {
 		return refusal.New("no vhost for %s to enable: %v", domain, err)
 	}
-	if err := f.enabled.Symlink(f.target(domain), domain); err != nil {
+	if linked {
+		_, err := fmt.Fprintf(env.Stdout, "enabled already: vhost %s, nothing changed\n", domain)
+		return err
+	}
+	if err := f.enabled.Symlink(nginx.VHost(domain), domain); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(env.Stdout, "enabled: vhost %s\n", domain)
@@ -117,15 +104,12 @@ func Enable(env Env, domain string) error {
 //
 // D-30: only the link goes. The vhost file stays.
 func Disable(env Env, domain string) error {
-	list, done, err := lockList(env, notListed(domain))
+	_, _, _, done, err := lockDomain(env, domain)
 	if err != nil {
 		return err
 	}
 	defer done()
-	if _, _, err := listed(list, domain); err != nil {
-		return err
-	}
-	f, err := openFolders(env)
+	f, err := openFolders(env, false)
 	if err != nil {
 		return err
 	}
@@ -151,16 +135,12 @@ func Disable(env Env, domain string) error {
 // D-30: every check comes first. Then the link, then the file, then the
 // site list, all under the list's lock.
 func Remove(env Env, domain string) error {
-	list, done, err := lockList(env, notListed(domain))
+	list, user, s, done, err := lockDomain(env, domain)
 	if err != nil {
 		return err
 	}
 	defer done()
-	user, s, err := listed(list, domain)
-	if err != nil {
-		return err
-	}
-	f, err := openFolders(env)
+	f, err := openFolders(env, false)
 	if err != nil {
 		return err
 	}
@@ -193,62 +173,34 @@ func Remove(env Env, domain string) error {
 	return err
 }
 
-// notListed is the refusal for a domain that isn't on the site list.
-func notListed(domain string) error {
-	return refusal.New("%s is not on the site list", domain)
-}
-
-// lockList opens the site list and waits for its lock. done drops the lock
-// and closes the list. No list folder is the refusal none: nothing is listed.
-func lockList(env Env, none error) (list *sites.List, done func(), err error) {
+// lockDomain opens the site list, waits for its lock, and returns the site
+// user domain is listed for, with its site. done drops the lock and closes
+// the list. A domain that isn't listed is refused.
+func lockDomain(env Env, domain string) (list *sites.List, user string, s sites.Site, done func(), err error) {
+	notListed := refusal.New("%s is not on the site list", domain)
 	list, err = siteuser.OpenList(env.System, false)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, none
+		return nil, "", s, nil, notListed
 	}
 	if err != nil {
-		return nil, nil, refusal.New("site list: %v", err)
+		return nil, "", s, nil, refusal.New("site list: %v", err)
 	}
 	unlock, err := list.Lock()
 	if err != nil {
 		list.Close()
-		return nil, nil, refusal.New("site list: %v", err)
+		return nil, "", s, nil, refusal.New("site list: %v", err)
 	}
-	return list, func() { unlock(); list.Close() }, nil
-}
-
-// listed returns the site user domain is listed for, and its site. A domain
-// listed for two users is damage, and refused: only root writes the list.
-func listed(list *sites.List, domain string) (string, sites.Site, error) {
-	all, err := list.All()
+	done = func() { unlock(); list.Close() }
+	user, s, err = list.Owner(domain)
 	if err != nil {
-		return "", sites.Site{}, refusal.New("site list: %v", err)
+		done()
+		return nil, "", s, nil, refusal.New("site list: %v", err)
 	}
-	var found []string
-	for user, s := range all {
-		if s.Domain == domain {
-			found = append(found, user)
-		}
+	if user == "" {
+		done()
+		return nil, "", s, nil, notListed
 	}
-	switch len(found) {
-	case 0:
-		return "", sites.Site{}, notListed(domain)
-	case 1:
-		return found[0], all[found[0]], nil
-	}
-	slices.Sort(found)
-	return "", sites.Site{}, refusal.New("%s is listed for more than one site user: %s", domain, strings.Join(found, ", "))
-}
-
-// checkLogs refuses when nginx's log folder isn't a trusted folder.
-//
-// D-29: nginx opens the vhost's logs as root. Whoever owns the folder could
-// swap a log for a link, so it is root's alone, not nginx's user's either.
-func checkLogs(env Env) error {
-	logs, err := trust.Open(env.System.NginxLogs, env.System.UID)
-	if err != nil {
-		return refusal.New("nginx's log folder: %v", err)
-	}
-	return logs.Close()
+	return list, user, s, done, nil
 }
 
 // folders are nginx's two vhost folders, held open and checked (D-13).
@@ -256,7 +208,19 @@ type folders struct {
 	available, enabled *trust.Dir
 }
 
-func openFolders(env Env) (*folders, error) {
+// openFolders opens nginx's folder and its two vhost folders. With logs,
+// nginx's log folder must be a trusted folder too.
+func openFolders(env Env, logs bool) (*folders, error) {
+	if logs {
+		// D-29: nginx opens the vhost's logs as root. Whoever owns the
+		// folder could swap a log for a link, so it is root's alone, not
+		// nginx's user's either.
+		dir, err := trust.Open(env.System.NginxLogs, env.System.UID)
+		if err != nil {
+			return nil, refusal.New("nginx's log folder: %v", err)
+		}
+		dir.Close()
+	}
 	dir, err := trust.Open(env.System.Nginx, env.System.UID)
 	if err != nil {
 		return nil, refusal.New("nginx's folder: %v", err)
@@ -279,11 +243,6 @@ func (f *folders) close() {
 	f.enabled.Close()
 }
 
-// target is where the link of domain points: its vhost file.
-func (f *folders) target(domain string) string {
-	return filepath.Join(f.available.Path(), domain)
-}
-
 // linked reports whether sites-enabled has the link of domain.
 //
 // D-26: an entry that is there and isn't a link to the domain's vhost file
@@ -304,7 +263,7 @@ func (f *folders) linked(domain string) (bool, error) {
 	if err != nil {
 		return false, refusal.Of(err)
 	}
-	if target != f.target(domain) {
+	if target != nginx.VHost(domain) {
 		return false, refusal.New("%s points to %s, not to its vhost, refusing", at, target)
 	}
 	return true, nil

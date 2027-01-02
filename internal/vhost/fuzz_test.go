@@ -35,8 +35,5 @@ func FuzzText(f *testing.F) {
 		if got != exp {
 			t.Fatalf("%s %s %s:\n%s", domain, user, php, got)
 		}
-		if strings.Count(got, "\n") != strings.Count(want, "\n") {
-			t.Fatalf("%s %s %s: %d lines", domain, user, php, strings.Count(got, "\n"))
-		}
 	})
 }

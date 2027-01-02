@@ -4,6 +4,7 @@ package sites
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/eeploi/eehelper/internal/argtype"
@@ -158,6 +159,30 @@ func (l *List) All() (map[string]Site, error) {
 		all[name] = s
 	}
 	return all, nil
+}
+
+// Owner reads every list file, as All does, and returns the site user
+// domain is listed for, with its site. user is "" when none is. A domain
+// listed for two users is damage: only root writes the list.
+func (l *List) Owner(domain string) (user string, s Site, err error) {
+	all, err := l.All()
+	if err != nil {
+		return "", Site{}, err
+	}
+	var found []string
+	for u, s := range all {
+		if s.Domain == domain {
+			found = append(found, u)
+		}
+	}
+	if len(found) > 1 {
+		slices.Sort(found)
+		return "", Site{}, fmt.Errorf("%s is listed for more than one site user: %s", domain, strings.Join(found, ", "))
+	}
+	if len(found) == 0 {
+		return "", Site{}, nil
+	}
+	return found[0], all[found[0]], nil
 }
 
 // Write writes the list file of user, whole (D-15).

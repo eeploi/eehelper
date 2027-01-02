@@ -272,7 +272,10 @@ func TestUntrusted(t *testing.T) {
 			s.symlink("/etc/passwd", filepath.Join(s.enabled(), "shop.example"))
 		}, all},
 		{"a sites-enabled link to another vhost", func(s *server) {
-			s.symlink(filepath.Join(s.available(), "blog.example"), filepath.Join(s.enabled(), "shop.example"))
+			s.symlink(nginx.VHost("blog.example"), filepath.Join(s.enabled(), "shop.example"))
+		}, all},
+		{"a sites-enabled link to the test folder's vhost", func(s *server) {
+			s.symlink(filepath.Join(s.available(), "shop.example"), filepath.Join(s.enabled(), "shop.example"))
 		}, all},
 		{"a relative sites-enabled link", func(s *server) {
 			s.symlink("../"+nginx.Available+"/shop.example", filepath.Join(s.enabled(), "shop.example"))
@@ -358,27 +361,25 @@ func TestLogsOwnedByNginx(t *testing.T) {
 	}
 }
 
-// TestEnable: the link points to the vhost by its path, and no temp link
-// stays. A second call keeps it.
+// TestEnable: the link points to the vhost by its absolute path, and no
+// temp link stays. A second call keeps it.
 func TestEnable(t *testing.T) {
 	s := newServer(t)
 	s.writeVHost()
+	s.stdout.Reset()
 	link := filepath.Join(s.enabled(), "shop.example")
 	for range 2 {
 		s.enable()
 		target, err := os.Readlink(link)
-		if err != nil || target != filepath.Join(s.available(), "shop.example") {
+		if err != nil || target != "/etc/nginx/sites-available/shop.example" {
 			t.Fatalf("got %q, %v", target, err)
-		}
-		if data, err := os.ReadFile(link); err != nil || string(data) != golden(t) {
-			t.Fatalf("through the link: %v", err)
 		}
 		if got := names(t, s.enabled()); len(got) != 1 {
 			t.Fatalf("left %q", got)
 		}
 	}
-	if !strings.HasSuffix(s.stdout.String(), "enabled: vhost shop.example\n") {
-		t.Fatalf("printed %q", s.stdout.String())
+	if got := s.stdout.String(); got != "enabled: vhost shop.example\nenabled already: vhost shop.example, nothing changed\n" {
+		t.Fatalf("printed %q", got)
 	}
 }
 

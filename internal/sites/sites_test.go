@@ -177,6 +177,25 @@ func TestAll(t *testing.T) {
 	}
 }
 
+// TestOwner: the one user a domain is listed for, none, or damage when two
+// users list it.
+func TestOwner(t *testing.T) {
+	c := config(t, true)
+	l := open(t, c, false)
+	writeFile(t, c, "shop_example", good, 0o644)
+	writeFile(t, c, "blog_example", "DOMAIN=blog.example\nHOME=/srv/sites/blog_example\n", 0o644)
+	if user, s, err := l.Owner("shop.example"); err != nil || user != "shop_example" || s.Domain != "shop.example" {
+		t.Fatalf("got %q, %+v, %v", user, s, err)
+	}
+	if user, _, err := l.Owner("other.example"); err != nil || user != "" {
+		t.Fatalf("not listed: got %q, %v", user, err)
+	}
+	writeFile(t, c, "shop_other", "DOMAIN=shop.example\nHOME=/srv/sites/shop_other\n", 0o644)
+	if user, _, err := l.Owner("shop.example"); err == nil {
+		t.Fatalf("listed twice: got %q", user)
+	}
+}
+
 // TestAllRefused: one file that doesn't read stops every lookup.
 func TestAllRefused(t *testing.T) {
 	for name, setup := range map[string]func(t *testing.T, c *trust.Dir){

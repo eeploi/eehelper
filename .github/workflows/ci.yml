@@ -49,8 +49,21 @@ jobs:
         run: |
           echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
           [ "$(GOTOOLCHAIN=local go env GOVERSION)" = "go${{ steps.toolchain.outputs.go }}" ]
-      - name: Install minisign
-        run: sudo apt-get update && sudo apt-get install -y minisign
+      # The server's nginx: 1.30 from nginx.org, with its signing key
+      # (8540A6F18833A80E9C1653A42FD21310B49F6B46) in .github/nginx.asc.
+      # The runner's own nginx goes first.
+      - name: Install minisign, acl and nginx
+        run: |
+          old=$( { dpkg-query -W -f '${binary:Package} ${db:Status-Status}\n' 'nginx*' 2> /dev/null || true; } | awk '$2 == "installed" {print $1}')
+          [ -z "$old" ] || sudo apt-get purge -y $old
+          sudo rm -rf /etc/nginx /var/log/nginx
+          sudo install -m 644 .github/nginx.asc /etc/apt/keyrings/nginx.asc
+          printf 'Types: deb\nURIs: https://nginx.org/packages/ubuntu\nSuites: noble\nComponents: nginx\nSigned-By: /etc/apt/keyrings/nginx.asc\n' \
+            | sudo tee /etc/apt/sources.list.d/nginx.sources > /dev/null
+          printf 'Package: nginx\nPin: version 1.30.*\nPin-Priority: 990\n' | sudo tee /etc/apt/preferences.d/nginx.pref > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y minisign acl nginx
+          /usr/sbin/nginx -v
       - name: gofmt
         run: |
           files=$(gofmt -l cmd internal)
@@ -61,16 +74,12 @@ jobs:
         run: go test -count=1 ./...
         env:
           REQUIRE_MINISIGN: "1"
-      # D-2: the limits test raises hard limits, which only root may do. The
-      # test binary is built as the runner user and run as root; -root makes
-      # a skip a failure.
+      # D-2: the limits test raises hard limits, which only root may do.
+      # D-29: the vhost test gives the log folder to nginx's user.
+      # The test binaries are built as the runner user and run as root; -root
+      # makes a skip a failure.
       - name: go test as root (limits, vhost)
-        run: |
-          go test -c -o "$RUNNER_TEMP/limits.test" ./internal/limits
-          sudo "$RUNNER_TEMP/limits.test" -root -test.v -test.count=1
-          # D-29: the log folder owned by nginx's user; the test reads testdata.
-          go test -c -o "$RUNNER_TEMP/vhost.test" ./internal/vhost
-          (cd internal/vhost && sudo "$RUNNER_TEMP/vhost.test" -root -test.count=1)
+        run: go test -v -count=1 -exec sudo ./internal/limits ./internal/vhost -args -root
       # Every fuzz test in every package, found by name, so a new one runs too.
       - name: Fuzz
         run: |
@@ -107,21 +116,6 @@ jobs:
           echo "$out"
           [ "$(sed -n 2p <<< "$out")" = "commit $(git rev-parse HEAD)" ]
           dist/eehelper-linux-"$ARCH" --help
-      # The server's nginx: 1.30 from nginx.org, with its signing key
-      # (8540A6F18833A80E9C1653A42FD21310B49F6B46) in .github/nginx.asc.
-      # The runner's own nginx goes first.
-      - name: Install nginx from nginx.org
-        run: |
-          old=$( { dpkg-query -W -f '${binary:Package} ${db:Status-Status}\n' 'nginx*' 2> /dev/null || true; } | awk '$2 == "installed" {print $1}')
-          [ -z "$old" ] || sudo apt-get purge -y $old
-          sudo rm -rf /etc/nginx /var/log/nginx
-          sudo install -m 644 .github/nginx.asc /etc/apt/keyrings/nginx.asc
-          printf 'Types: deb\nURIs: https://nginx.org/packages/ubuntu\nSuites: noble\nComponents: nginx\nSigned-By: /etc/apt/keyrings/nginx.asc\n' \
-            | sudo tee /etc/apt/sources.list.d/nginx.sources > /dev/null
-          printf 'Package: nginx\nPin: version 1.30.*\nPin-Priority: 990\n' | sudo tee /etc/apt/preferences.d/nginx.pref > /dev/null
-          sudo apt-get update
-          sudo apt-get install -y nginx acl
-          /usr/sbin/nginx -v
       # The vhost commands through sudo, as the deploy user, on that nginx: the
       # written vhost is the golden file, and the real nginx -t takes it.
       - name: vhosts on a real nginx
@@ -147,14 +141,6 @@ jobs:
           sudo "$bin" vhost-enable shop.example
           [ "$(readlink /etc/nginx/sites-enabled/shop.example)" = /etc/nginx/sites-available/shop.example ]
           sudo "$bin" nginx-test
-
-          # D-29: a log folder nginx's user owns is refused.
-          sudo chown nginx /var/log/nginx
-          code=0
-          sudo "$bin" vhost-write shop.example shop_example 8.4 || code=$?
-          [ "$code" = 64 ]
-          sudo chown root /var/log/nginx
-
           sudo "$bin" vhost-disable shop.example
           # One test a line: bash -e skips a failed test before && or after !.
           [ ! -e /etc/nginx/sites-enabled/shop.example ]

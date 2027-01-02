@@ -13,11 +13,6 @@ const (
 	// Dir is nginx's config folder, and Conf its main file.
 	Dir  = "/etc/nginx"
 	Conf = "nginx.conf"
-	// Available holds the vhosts, and Enabled the links nginx reads, in Dir.
-	Available = "sites-available"
-	Enabled   = "sites-enabled"
-	// LogDir is where nginx writes its logs, as root.
-	LogDir = "/var/log/nginx"
 	// MaxConf caps the main file.
 	MaxConf = 64 << 10
 	// DefaultUser is who nginx runs as without a user line.
@@ -30,9 +25,6 @@ var (
 	// The whole line: user <name> [<group>]; and maybe a comment.
 	userLine = regexp.MustCompile(`^\s*user\s+([a-z_][a-z0-9_-]{0,31})(?:\s+([a-z_][a-z0-9_-]{0,31}))?\s*;\s*(?:#.*)?$`)
 )
-
-// VHost is the vhost file of domain.
-func VHost(domain string) string { return Dir + "/" + Available + "/" + domain }
 
 // User reads who nginx runs as from nginx.conf in the folder dir, through
 // trust: owner is who must own the folder and the file (D-13).

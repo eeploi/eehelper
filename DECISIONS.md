@@ -265,6 +265,6 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2027-01-02, PR #6. From the bash helper's commands of the same names.
-- **What:** `vhost-enable <domain>` refuses when the vhost file isn't there, or isn't a trusted file (D-13). It makes the link under a temp name and renames it into place (D-15). `vhost-disable <domain>` takes away only the link; without one it changes nothing. `vhost-remove <domain>` runs every check first. Then it takes away the link, then the file, then `VHOST` from the site list.
+- **What:** `vhost-enable <domain>` refuses when the vhost file isn't there, or isn't a trusted file (D-13). It makes the link under a temp name and renames it into place (D-15); a link that is there changes nothing. `vhost-disable <domain>` takes away only the link; without one it changes nothing. `vhost-remove <domain>` runs every check first. Then it takes away the link, then the file, then `VHOST` from the site list.
 - **Why:** nginx never reads a link that is half there. A refused call changes nothing.
 - **Where:** `internal/vhost/vhost.go`
