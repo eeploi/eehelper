@@ -223,7 +223,12 @@ jobs:
           dir=/srv/sites/shop_example/shop.example/current
           conf=/etc/supervisor/conf.d/shop_example-queue.conf
           log=/var/log/supervisor/sites/shop_example/shop_example-queue.log
+          # systemctl returns before supervisord has read its config. It
+          # answers only once it has, so the new worker must come from
+          # supervisor-update, not from supervisord's own start.
           sudo systemctl restart supervisor
+          for _ in $(seq 50); do [[ $(sudo supervisorctl pid || true) =~ ^[1-9][0-9]*$ ]] && break; sleep 0.2; done
+          [[ $(sudo supervisorctl pid || true) =~ ^[1-9][0-9]*$ ]]
 
           cmd='sh -c "echo started in $PWD; exec sleep 600"'
           sudo "$bin" supervisor-write shop_example queue "$dir" 2 <<< "$cmd"
@@ -236,7 +241,9 @@ jobs:
           [ "$code" = 64 ]
           [ ! -e /etc/supervisor/conf.d/shop_example-other.conf ]
 
-          sudo "$bin" supervisor-update
+          out=$(sudo "$bin" supervisor-update)
+          echo "$out"
+          grep -qx 'shop_example-queue: added process group' <<< "$out"
           # Every user and group id is the site user's, and it is in no other group.
           u=$(id -u shop_example)
           g=$(id -g shop_example)
@@ -262,7 +269,9 @@ jobs:
 
           sudo "$bin" supervisor-remove shop_example queue
           [ ! -e "$conf" ]
-          sudo "$bin" supervisor-update
+          out=$(sudo "$bin" supervisor-update)
+          echo "$out"
+          grep -qx 'shop_example-queue: removed process group' <<< "$out"
           for _ in $(seq 50); do [ -z "$(pgrep -u shop_example -x sleep || true)" ] && break; sleep 0.2; done
           [ -z "$(pgrep -u shop_example -x sleep || true)" ]
           # The log stays. Only root and the site user can reach its folder.
