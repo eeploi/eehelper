@@ -154,8 +154,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-17: The argument types the commands share
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #2. The patterns are the bash helper's.
-- **What:** the types live in `internal/argtype`, each a pattern the whole value must match and a length cap. Domain: at least two labels of `a-z`, `0-9` and inner `-`, each at most 63 bytes, the whole at most 253. Site user: `[a-z][a-z0-9_]{0,31}` with an `_` after the first letter. PHP version: `[0-9]\.[0-9]`. User name, for the deploy user and `SUDO_USER`: `[a-z][a-z0-9_-]{1,31}`. A fuzz test holds each type to a plain check of its rule. The names a site user may not have beyond the pattern are in D-22.
+- **Decided:** 2027-01-01, PR #2. The patterns are the bash helper's. Worker name, path and processes in PR #9.
+- **What:** the types live in `internal/argtype`, each a pattern the whole value must match and a length cap. Domain: at least two labels of `a-z`, `0-9` and inner `-`, each at most 63 bytes, the whole at most 253. Site user: `[a-z][a-z0-9_]{0,31}` with an `_` after the first letter. PHP version: `[0-9]\.[0-9]`. User name, for the deploy user and `SUDO_USER`: `[a-z][a-z0-9_-]{1,31}`. Worker name: `[a-z0-9][a-z0-9-]*`, at most 63 bytes. Path: absolute, its parts made of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, none empty, `.` or `..`. Processes: 1 to 32. A fuzz test holds each type to a plain check of its rule. The names a site user may not have beyond the pattern are in D-22.
 - **Why:** one place to read and audit. A command can't loosen a type for itself.
 - **Where:** `internal/argtype/argtype.go`
 
@@ -338,3 +338,37 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** `php-fpm-reload <php-version>` runs `/usr/bin/systemctl reload php<version>-fpm`. It refuses when that version isn't installed (D-35). It prints what systemctl printed, on stdout, also when it fails. A program that fails gives exit 1.
 - **Why:** systemd runs PHP-FPM, so the reload goes through it, as nginx's does (D-20). The bash helper called `service`, a shell script around `systemctl`.
 - **Where:** `internal/php/php.go`
+
+## D-39: Where a site's workers live
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #9. From the bash helper's Supervisor commands.
+- **What:** a worker is the Supervisor program `<user>-<name>`: the site user, then the worker name the app gives (D-17). Its program is `/etc/supervisor/conf.d/<user>-<name>.conf`. Its log is `/var/log/supervisor/sites/<user>/<user>-<name>.log`. `/etc/supervisor`, `conf.d` and `/var/log/supervisor` must be trusted folders (D-13). Without `conf.d`, Supervisor counts as not installed. `supervisor-write` makes `sites` root's, 755, and `sites/<user>` root's, group the site user, 750. A folder there already must be trusted, and `sites/<user>` gets its group and mode again. Everything goes through `internal/trust`. `supervisor-write` and `supervisor-remove` take only a site user on the site list, with the checks of D-22. They hold the list's lock from that check until their change is done, and read every list file (D-21). The site list gets no key for workers.
+- **Why:** Supervisor's root process reads the program and opens the log. A site user's name has no `-` and a worker name no `_`, so each program name belongs to one site user, and no list has to say whose it is. The site reads its own logs, but can't write their folder, so it can't swap a log for a link. The bash helper's name prefix, with the domain in it, and its `supervisor-remove-site`, `supervisor-pause` and `supervisor-resume` were for take-overs, so they don't return.
+- **Where:** `internal/supervisor/supervisor.go`, `internal/worker/worker.go`, `internal/siteuser/siteuser.go`
+
+## D-40: supervisor-write writes its own text, with the command from stdin
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #9. From the bash helper's `supervisor-write`.
+- **What:** `supervisor-write <user> <name> <directory> <processes>` reads the command on stdin before it takes the lock: at most 4 KiB, with at most one line feed after it. The command is one line of printable ASCII, not only spaces. It has no `%`, which Supervisor expands, and no `;` or `#` after a space, where Supervisor's config reader starts a comment. It is never logged (D-16), and a refusal never prints it. `<directory>` is a path (D-17) inside `/srv/sites/<user>/<domain>/`, with the domain the list has for that user. root never opens it. `<processes>` is 1 to 32. Every check comes first. Then the log folder (D-39), then the program, written whole (D-15), mode 644, from the one text in the code. A program file there already must be a regular file. The only values in it are the checked user, name, directory, processes and command. The program runs as the site user, in that directory: `numprocs` processes named `%(program_name)s_%(process_num)02d`, started and restarted by Supervisor, with 3600 seconds to stop, and stderr in the log. The first line says eehelper wrote the file and it must not be edited.
+- **Why:** Supervisor's root process reads the program. The only text from the caller is the command, and it can't end its line, start a comment or reach Supervisor's expansion. So Supervisor reads exactly the command that was checked. A `%` it can't expand would stop it reading its config, with every site's workers. Supervisor splits the command itself, with no shell, and runs it as the site user. It changes into the directory after it switched to the site user, so a link there leads only where the site user can go anyway. Reading stdin before the lock keeps a slow caller from holding up other calls.
+- **Accepted:** the worker gets Supervisor's environment, as with the bash helper. Before it switches user, Supervisor checks as root that the command's file is there and can run. A command that names a path in the site's folder can so tell the site, in its log, whether a root-only file exists.
+- **Where:** `internal/worker/worker.go`, `internal/worker/text.go`
+
+## D-41: A worker's stop reaches its whole process group
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #9. From the bash helper, D-51.
+- **What:** every program `supervisor-write` writes has `stopasgroup=true` and `killasgroup=true`. Supervisor sends the stop signal, and the kill after `stopwaitsecs`, to the worker's process group, not only to the process it started. Fixed, not a setting. Supervisor starts each process as the leader of a group of its own, so the signal reaches only that worker and the children it started.
+- **Why:** sent to the worker's own process alone, the stop never reaches a child it started. The child can outlive the worker: it keeps running after a restart, or is killed later without the grace time its parent had.
+- **Accepted:** every process in the group gets the signal at once, so a worker can't stop its children itself, in its own order. A child that starts a group of its own isn't reached.
+- **Where:** `internal/worker/text.go`
+
+## D-42: supervisor-remove and supervisor-update
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #9. From the bash helper's commands of the same names.
+- **What:** `supervisor-remove <user> <name>` takes away only `/etc/supervisor/conf.d/<user>-<name>.conf`, with the checks of D-39. One that is there must be a regular file. When it isn't there, nothing changes. Its log stays. `supervisor-update` runs `/usr/bin/supervisorctl reread`, then `/usr/bin/supervisorctl update`, through the runner (D-19). It prints what they printed, also when they fail. A failed `reread` stops it, and a program that fails gives exit 1. The write and remove commands don't run it: the app calls it after them.
+- **Why:** another site user's worker has another name, so `supervisor-remove` can't reach it. At `update`, Supervisor starts, stops and restarts only what changed, so one call after several changes is enough.
+- **Where:** `internal/worker/worker.go`, `internal/supervisor/supervisor.go`

@@ -1,6 +1,7 @@
 package argtype
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -49,6 +50,33 @@ func userNameRule(s string) bool {
 		allBytes(s, func(c byte) bool { return lowerDigit(c) || c == '_' || c == '-' })
 }
 
+func workerNameRule(s string) bool {
+	return len(s) >= 1 && len(s) <= 63 && s[0] != '-' &&
+		allBytes(s, func(c byte) bool { return lowerDigit(c) || c == '-' })
+}
+
+func pathRule(s string) bool {
+	if len(s) > MaxLen || !strings.HasPrefix(s, "/") {
+		return false
+	}
+	for _, part := range strings.Split(s[1:], "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+		if !allBytes(part, func(c byte) bool {
+			return lowerDigit(c) || c >= 'A' && c <= 'Z' || c == '.' || c == '_' || c == '-'
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+func processesRule(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && strconv.Itoa(n) == s && n >= 1 && n <= 32
+}
+
 func fuzzType(f *testing.F, typ Type, rule func(string) bool, seeds ...string) {
 	for _, s := range seeds {
 		f.Add(s)
@@ -74,4 +102,16 @@ func FuzzPHPVersion(f *testing.F) {
 
 func FuzzUserName(f *testing.F) {
 	fuzzType(f, UserName, userNameRule, "deploy", "a", "-a", "a"+strings.Repeat("b", 32))
+}
+
+func FuzzWorkerName(f *testing.F) {
+	fuzzType(f, WorkerName, workerNameRule, "queue", "-a", "a_b", strings.Repeat("a", 64))
+}
+
+func FuzzPath(f *testing.F) {
+	fuzzType(f, Path, pathRule, "/srv/sites/a_b/a.b/current", "/a/../b", "/a/", "//", "/...", "/.a")
+}
+
+func FuzzProcesses(f *testing.F) {
+	fuzzType(f, Processes, processesRule, "1", "32", "0", "33", "01", "+1")
 }

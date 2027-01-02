@@ -30,6 +30,8 @@ Certificates live in `/etc/nginx/ssl`, root's and not writable by group or other
 
 PHP-FPM needs `/etc/php/<version>/fpm/pool.d`, root's and not writable by group or others, and `/usr/sbin/php-fpm<version>`. eehelper writes only each site's own pool. The setup owns the rest: OPcache's permission check on (`opcache.validate_permission`), session upload progress off, and the stock `[www]` pool locked.
 
+Workers need Supervisor, with a config that includes `/etc/supervisor/conf.d/*.conf`. `/etc/supervisor`, `conf.d` and `/var/log/supervisor` must be root's, not writable by group or others. Each worker runs as its site user.
+
 ## Build
 
 You need git and Go 1.21 or newer. Go fetches the version that `go.mod` pins.

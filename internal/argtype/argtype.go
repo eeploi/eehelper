@@ -46,4 +46,15 @@ var (
 
 	// UserName is the deploy user's name, and what SUDO_USER must look like.
 	UserName = New(`[a-z][a-z0-9_-]{1,31}`, 32)
+
+	// WorkerName is the name the app gives a worker: a-z, 0-9 and -, not
+	// starting with -, at most 63 bytes. It has no _, as a site user has no -.
+	WorkerName = New(`[a-z0-9][a-z0-9-]*`, 63)
+
+	// Path is an absolute path of parts made of A-Z, a-z, 0-9, ., _ and -.
+	// No part is empty, . or .., so it has no // and no / at the end.
+	Path = New(`(?:/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\.\.[A-Za-z0-9._-]+))+`, MaxLen)
+
+	// Processes is how many processes a worker runs: 1 to 32.
+	Processes = New(`[1-9]|[12][0-9]|3[0-2]`, 2)
 )

@@ -372,6 +372,32 @@ func TestSubRefused(t *testing.T) {
 	}
 }
 
+// TestSetGroup: the folder held open gets the group and the mode, and stays
+// trusted. A mode that lets the group or others write is refused.
+func TestSetGroup(t *testing.T) {
+	dir := folder(t)
+	d := open(t, dir)
+	if err := d.SetGroup(os.Getegid(), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := fi.Sys().(*syscall.Stat_t); fi.Mode().Perm() != 0o750 || int(st.Gid) != os.Getegid() || int(st.Uid) != uid {
+		t.Fatalf("got %v, owner %d, group %d", fi.Mode(), st.Uid, st.Gid)
+	}
+	open(t, dir)
+	for _, mode := range []fs.FileMode{0o770, 0o757, fs.ModeSetgid | 0o750} {
+		if err := d.SetGroup(os.Getegid(), mode); err == nil {
+			t.Errorf("took mode %#o", mode)
+		}
+	}
+	if fi, err := os.Lstat(dir); err != nil || fi.Mode().Perm() != 0o750 {
+		t.Fatalf("got %v, %v", fi, err)
+	}
+}
+
 // TestFolder: any owner and mode, but no link and a folder.
 func TestFolder(t *testing.T) {
 	dir := folder(t)
