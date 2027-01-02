@@ -11,3 +11,4 @@ All notable changes to eehelper. A pull request adds its line under Unreleased. 
 - A review of all code so far: simpler code, and a test that allows only the two modules and starts programs only through one package. `nproc` and `sigpending` get the kernel's default, no longer unlimited.
 - vhosts: `vhost-write` writes a site's nginx vhost from one fixed text, `vhost-enable` and `vhost-disable` switch it on and off, `vhost-remove` takes it away. Only for a domain on the site list.
 - Certificates: `ssl-csr` makes a site's private key, once, and prints a certificate request. `ssl-write` writes the certificate that comes back. `ssl-remove` takes both away. Only for a domain on the site list.
+- PHP-FPM: `php-pool-write` writes a site's own pool from one fixed text, tests PHP-FPM's config and reloads it. `php-fpm-reload` reloads PHP-FPM for one version. Only for a site user on the site list.

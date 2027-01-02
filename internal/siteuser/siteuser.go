@@ -15,6 +15,7 @@ import (
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/config"
 	"github.com/eeploi/eehelper/internal/nginx"
+	"github.com/eeploi/eehelper/internal/php"
 	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/sites"
 	"github.com/eeploi/eehelper/internal/trust"
@@ -46,6 +47,8 @@ func Real(uid int) System {
 		Srv:       filepath.Dir(sites.HomeRoot),
 		ProcFS:    "/proc/sys/fs",
 		Setfacl:   setfacl,
+		PHP:       php.Dir,
+		Sbin:      php.Sbin,
 	}
 }
 
@@ -165,12 +168,14 @@ func siteUser(env Env, user string) (sites.Site, error) {
 }
 
 // Check checks the name and the account of user, a site user the caller
-// found in the site list (D-22). Each failed check is a refusal.
-func Check(env Env, user string) error {
-	if _, err := checkName(env, user); err != nil {
-		return refuse(err)
+// found in the site list (D-22), and returns nginx's user. Each failed check
+// is a refusal.
+func Check(env Env, user string) (nginxUser string, err error) {
+	nginxUser, err = checkName(env, user)
+	if err != nil {
+		return "", refuse(err)
 	}
-	return loadAccount(env, user)
+	return nginxUser, loadAccount(env, user)
 }
 
 // loadAccount reads passwd and group, and checks the account of user.
@@ -201,19 +206,10 @@ func OpenList(sys System, create bool) (*sites.List, error) {
 // change is done.
 func LockDomain(sys System, domain string) (list *sites.List, user string, s sites.Site, done func(), err error) {
 	notListed := refusal.New("%s is not on the site list", domain)
-	list, err = OpenList(sys, false)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, "", s, nil, notListed
-	}
+	list, done, err = lockList(sys, notListed)
 	if err != nil {
-		return nil, "", s, nil, refusal.New("site list: %v", err)
+		return nil, "", s, nil, err
 	}
-	unlock, err := list.Lock()
-	if err != nil {
-		list.Close()
-		return nil, "", s, nil, refusal.New("site list: %v", err)
-	}
-	done = func() { unlock(); list.Close() }
 	user, s, err = list.Owner(domain)
 	if err != nil {
 		done()
@@ -224,4 +220,47 @@ func LockDomain(sys System, domain string) (list *sites.List, user string, s sit
 		return nil, "", s, nil, notListed
 	}
 	return list, user, s, done, nil
+}
+
+// LockUser opens the site list, waits for its lock, and returns the site of
+// the site user user. done drops the lock and closes the list. A user that
+// isn't listed is refused.
+//
+// D-35: php-pool-write holds the lock from this check until its change is
+// done. Every list file is read, as for a domain (D-21).
+func LockUser(sys System, user string) (list *sites.List, s sites.Site, done func(), err error) {
+	notListed := refusal.New("%s is not a site user: not in the site list", user)
+	list, done, err = lockList(sys, notListed)
+	if err != nil {
+		return nil, s, nil, err
+	}
+	all, err := list.All()
+	if err != nil {
+		done()
+		return nil, s, nil, refusal.New("site list: %v", err)
+	}
+	s, ok := all[user]
+	if !ok {
+		done()
+		return nil, s, nil, notListed
+	}
+	return list, s, done, nil
+}
+
+// lockList opens the site list and waits for its lock. A list folder that
+// isn't there gives notListed.
+func lockList(sys System, notListed error) (list *sites.List, done func(), err error) {
+	list, err = OpenList(sys, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, notListed
+	}
+	if err != nil {
+		return nil, nil, refusal.New("site list: %v", err)
+	}
+	unlock, err := list.Lock()
+	if err != nil {
+		list.Close()
+		return nil, nil, refusal.New("site list: %v", err)
+	}
+	return list, func() { unlock(); list.Close() }, nil
 }

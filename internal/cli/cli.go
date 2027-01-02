@@ -12,6 +12,8 @@ import (
 	"github.com/eeploi/eehelper/internal/cert"
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
+	"github.com/eeploi/eehelper/internal/php"
+	"github.com/eeploi/eehelper/internal/pool"
 	"github.com/eeploi/eehelper/internal/siteuser"
 	"github.com/eeploi/eehelper/internal/vhost"
 )
@@ -133,6 +135,18 @@ var Commands = []Command{
 		Args:    []Arg{{"domain", argtype.Domain}},
 		Summary: "Remove the domain's certificate and key.",
 		Run:     func(env Env, a []string) error { return cert.Remove(env, a[0]) },
+	},
+	{
+		Name:    "php-pool-write",
+		Args:    []Arg{{"php-version", argtype.PHPVersion}, {"user", argtype.SiteUser}},
+		Summary: "Write the site user's PHP-FPM pool, test it and reload PHP-FPM.",
+		Run:     func(env Env, a []string) error { return pool.Write(env, a[0], a[1]) },
+	},
+	{
+		Name:    "php-fpm-reload",
+		Args:    []Arg{{"php-version", argtype.PHPVersion}},
+		Summary: "Reload PHP-FPM of that version through systemd.",
+		Run:     func(env Env, a []string) error { return php.Reload(env, a[0]) },
 	},
 }
 

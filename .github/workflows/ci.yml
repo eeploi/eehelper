@@ -51,8 +51,8 @@ jobs:
           [ "$(GOTOOLCHAIN=local go env GOVERSION)" = "go${{ steps.toolchain.outputs.go }}" ]
       # The server's nginx: 1.30 from nginx.org, with its signing key
       # (8540A6F18833A80E9C1653A42FD21310B49F6B46) in .github/nginx.asc.
-      # The runner's own nginx goes first.
-      - name: Install minisign, acl and nginx
+      # The runner's own nginx goes first. PHP-FPM is the runner's Ubuntu's.
+      - name: Install minisign, acl, nginx and PHP-FPM
         run: |
           old=$( { dpkg-query -W -f '${binary:Package} ${db:Status-Status}\n' 'nginx*' 2> /dev/null || true; } | awk '$2 == "installed" {print $1}')
           [ -z "$old" ] || sudo apt-get purge -y $old
@@ -62,7 +62,7 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/nginx.sources > /dev/null
           printf 'Package: nginx\nPin: version 1.30.*\nPin-Priority: 990\n' | sudo tee /etc/apt/preferences.d/nginx.pref > /dev/null
           sudo apt-get update
-          sudo apt-get install -y minisign acl nginx
+          sudo apt-get install -y minisign acl nginx php-fpm
           /usr/sbin/nginx -v
       - name: gofmt
         run: |
@@ -116,16 +116,20 @@ jobs:
           echo "$out"
           [ "$(sed -n 2p <<< "$out")" = "commit $(git rev-parse HEAD)" ]
           dist/eehelper-linux-"$ARCH" --help
-      # The vhost and certificate commands through sudo, as the deploy user, on
-      # that nginx: the written vhost is the golden file, a throwaway CA signs
-      # ssl-csr's request, and the real nginx -t takes the vhost with it.
-      - name: vhosts and certificates on a real nginx
+      # The vhost, certificate and PHP commands through sudo, as the deploy
+      # user, on that nginx and PHP-FPM: the written vhost and pool are the
+      # golden files, a throwaway CA signs ssl-csr's request, and curl gets a
+      # PHP page over HTTPS through the vhost and the site's own pool.
+      - name: vhosts, certificates and PHP on a real nginx and PHP-FPM
         run: |
           bin=$PWD/dist/eehelper-linux-$ARCH
           ca=$RUNNER_TEMP/ca
           mkdir -p "$ca"
-          # The setup's part: the config, nginx.conf reading sites-enabled, and
-          # the log folder root's.
+          php=$(dpkg-query -W -f '${Depends}\n' php-fpm | sed -n 's/^.*php\([0-9]\.[0-9]\)-fpm.*$/\1/p')
+          [[ $php =~ ^[0-9]\.[0-9]$ ]] || { echo "no PHP-FPM version: $php"; exit 1; }
+          echo "PHP-FPM $php"
+          # The setup's part: the config, nginx.conf reading sites-enabled, the
+          # log folder root's, and nginx and PHP-FPM running.
           sudo install -d -m 755 /srv /etc/eehelper /etc/nginx/sites-available /etc/nginx/sites-enabled
           echo "DEPLOY_USER=$(id -un)" | sudo tee /etc/eehelper/eehelper.conf > /dev/null
           sudo rm -f /etc/nginx/conf.d/default.conf
@@ -134,8 +138,22 @@ jobs:
             | sudo tee /etc/nginx/nginx.conf > /dev/null
           sudo chown root:nginx /var/log/nginx
           sudo chmod 710 /var/log/nginx
+          sudo systemctl restart nginx "php$php-fpm"
 
           sudo "$bin" site-user-create shop_example shop.example
+          # The site's pool: PHP-FPM takes it, and only nginx's user may open its socket.
+          sudo "$bin" php-pool-write "$php" shop_example
+          sed "s/8\.4/$php/" internal/pool/testdata/shop_example.conf | cmp - "/etc/php/$php/fpm/pool.d/shop_example.conf"
+          grep -qx "POOL=/etc/php/$php/fpm/pool.d/shop_example.conf" /etc/eehelper/sites/shop_example
+          # systemctl's reload only signals PHP-FPM, which then makes the socket.
+          sock=/run/php/php$php-fpm-shop_example.sock
+          for _ in $(seq 50); do [ -S "$sock" ] && break; sleep 0.1; done
+          [ "$(stat -c '%a %U' "$sock")" = "600 nginx" ]
+          sudo "$bin" php-fpm-reload "$php"
+          # A version that isn't installed is refused: exit 64.
+          code=0
+          sudo "$bin" php-fpm-reload 9.9 || code=$?
+          [ "$code" = 64 ]
           # ssl-csr makes the folder and the key, root's alone; a second call keeps the key.
           sudo "$bin" ssl-csr shop.example > "$ca/shop.csr"
           [ "$(stat -c '%a %U' /etc/nginx/ssl)" = "755 root" ]
@@ -153,12 +171,31 @@ jobs:
           cmp "$ca/shop.crt" /etc/nginx/ssl/shop.example.crt
           [ "$(stat -c '%a %U' /etc/nginx/ssl/shop.example.crt)" = "644 root" ]
 
-          sudo "$bin" vhost-write shop.example shop_example 8.4
-          cmp /etc/nginx/sites-available/shop.example internal/vhost/testdata/shop.example
+          sudo "$bin" vhost-write shop.example shop_example "$php"
+          sed "s/8\.4/$php/" internal/vhost/testdata/shop.example | cmp - /etc/nginx/sites-available/shop.example
           grep -qx 'VHOST=/etc/nginx/sites-available/shop.example' /etc/eehelper/sites/shop_example
           sudo "$bin" vhost-enable shop.example
           [ "$(readlink /etc/nginx/sites-enabled/shop.example)" = /etc/nginx/sites-available/shop.example ]
           sudo "$bin" nginx-test
+          sudo "$bin" nginx-reload
+
+          # The site user puts a page in place. It prints PHP's version and the
+          # uid it runs as, so the page ran in the site's own pool.
+          sudo "$bin" run-as shop_example << 'SCRIPT'
+          cd "$HOME"
+          mkdir -p shop.example/current/public
+          cat > shop.example/current/public/index.php << 'PHP'
+          <?php
+          preg_match('/^Uid:\s+(\d+)/m', file_get_contents('/proc/self/status'), $m);
+          echo 'PHP ', PHP_MAJOR_VERSION, '.', PHP_MINOR_VERSION, ' as uid ', $m[1], "\n";
+          PHP
+          SCRIPT
+          # nginx's reload is a signal too: curl tries again while 443 isn't open yet.
+          page=$(curl -sS --fail --retry 5 --retry-connrefused --retry-delay 1 --cacert "$ca/ca.crt" \
+            --resolve shop.example:443:127.0.0.1 https://shop.example/) \
+            || { sudo tail -n 20 /var/log/nginx/error.log /var/log/nginx/shop.example-error.log; exit 1; }
+          echo "$page"
+          [ "$page" = "PHP $php as uid $(id -u shop_example)" ]
           # ssl-remove is refused while the vhost is enabled: exit 64.
           code=0
           sudo "$bin" ssl-remove shop.example || code=$?
