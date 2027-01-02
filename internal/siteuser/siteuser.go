@@ -38,13 +38,14 @@ const (
 // Real is the system as it is, for the effective user uid.
 func Real(uid int) System {
 	return System{
-		UID:     uid,
-		Config:  config.Dir,
-		Etc:     accounts.Dir,
-		Nginx:   nginx.Dir,
-		Srv:     filepath.Dir(sites.HomeRoot),
-		ProcFS:  "/proc/sys/fs",
-		Setfacl: setfacl,
+		UID:       uid,
+		Config:    config.Dir,
+		Etc:       accounts.Dir,
+		Nginx:     nginx.Dir,
+		NginxLogs: nginx.LogDir,
+		Srv:       filepath.Dir(sites.HomeRoot),
+		ProcFS:    "/proc/sys/fs",
+		Setfacl:   setfacl,
 	}
 }
 
@@ -145,7 +146,7 @@ func siteUser(env Env, user string) (sites.Site, error) {
 		return sites.Site{}, refuse(err)
 	}
 	notListed := refusal.New("%s is not a site user: not in the site list", user)
-	list, err := openList(sys, false)
+	list, err := OpenList(sys, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return sites.Site{}, notListed
 	}
@@ -160,16 +161,30 @@ func siteUser(env Env, user string) (sites.Site, error) {
 	if err != nil {
 		return sites.Site{}, refusal.New("site list: %v", err)
 	}
-	a, err := accounts.Load(sys.Etc, sys.UID)
+	return s, loadAccount(env, user)
+}
+
+// Check checks the name and the account of user, a site user the caller
+// found in the site list (D-22). Each failed check is a refusal.
+func Check(env Env, user string) error {
+	if _, err := checkName(env, user); err != nil {
+		return refuse(err)
+	}
+	return loadAccount(env, user)
+}
+
+// loadAccount reads passwd and group, and checks the account of user.
+func loadAccount(env Env, user string) error {
+	a, err := accounts.Load(env.System.Etc, env.System.UID)
 	if err == nil {
 		err = checkAccount(a, user)
 	}
-	return s, refuse(err)
+	return refuse(err)
 }
 
-// openList opens the site list in the trusted config folder. With create, a
+// OpenList opens the site list in the trusted config folder. With create, a
 // missing list folder is made.
-func openList(sys System, create bool) (*sites.List, error) {
+func OpenList(sys System, create bool) (*sites.List, error) {
 	cfg, err := trust.Open(sys.Config, sys.UID)
 	if err != nil {
 		return nil, err

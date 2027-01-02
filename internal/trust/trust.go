@@ -238,18 +238,12 @@ func flock(f *os.File) error {
 // openFile opens the file name in d for reading, and checks it. name is one
 // file name, no path.
 func (d *Dir) openFile(name string) (*os.File, error) {
-	if err := fileName(name); err != nil {
-		return nil, err
-	}
-	at := filepath.Join(d.path, name)
 	// Lstat first: a link, a fifo or a device is refused before it is opened.
-	named, err := d.root.Lstat(name)
+	named, err := d.checkFile(name)
 	if err != nil {
 		return nil, err
 	}
-	if err := closed(named, d.uid, false); err != nil {
-		return nil, fmt.Errorf("%s: %w", at, err)
-	}
+	at := filepath.Join(d.path, name)
 	f, err := d.root.Open(name)
 	if err != nil {
 		return nil, err
@@ -314,7 +308,7 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 	if err := d.regularOrMissing(name); err != nil {
 		return err
 	}
-	tmp := "." + name + ".tmp-" + rand.Text()
+	tmp := tempName(name)
 	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -343,9 +337,74 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 	return d.root.Rename(tmp, name)
 }
 
+// tempName is the name a write uses before its rename to name. It starts
+// with a dot, so nginx's and the site list's * skip it.
+func tempName(name string) string { return "." + name + ".tmp-" + rand.Text() }
+
+// Symlink makes name in d a link to target, whole.
+//
+// D-15: a link under a temp name, owned by d's user, renamed over name. A
+// name that is there must be a link: a file, a folder or anything else is
+// refused.
+func (d *Dir) Symlink(target, name string) (err error) {
+	if err := fileName(name); err != nil {
+		return err
+	}
+	if err := d.typeOrMissing(name, fs.ModeSymlink, "a link"); err != nil {
+		return err
+	}
+	tmp := tempName(name)
+	if err := d.root.Symlink(target, tmp); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			d.root.Remove(tmp)
+		}
+	}()
+	if err = d.root.Lchown(tmp, d.uid, -1); err != nil {
+		return err
+	}
+	return d.root.Rename(tmp, name)
+}
+
+// Readlink reads the link name in d.
+func (d *Dir) Readlink(name string) (string, error) {
+	if err := fileName(name); err != nil {
+		return "", err
+	}
+	return d.root.Readlink(name)
+}
+
+// CheckFile checks the file name in d as openFile does, without opening it:
+// a regular file, no link, owned by d's user, not writable by group or
+// others.
+func (d *Dir) CheckFile(name string) error {
+	_, err := d.checkFile(name)
+	return err
+}
+
+// checkFile is CheckFile, and also returns what it checked.
+func (d *Dir) checkFile(name string) (fs.FileInfo, error) {
+	fi, err := d.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := closed(fi, d.uid, false); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(d.path, name), err)
+	}
+	return fi, nil
+}
+
 // regularOrMissing refuses name in d when it is there but no regular file: a
 // link, a folder, a fifo or a device is refused before it is opened.
 func (d *Dir) regularOrMissing(name string) error {
+	return d.typeOrMissing(name, 0, "a regular file")
+}
+
+// typeOrMissing refuses name in d when it is there but not of the type
+// kind, which what names.
+func (d *Dir) typeOrMissing(name string, kind fs.FileMode, what string) error {
 	fi, err := d.root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -353,8 +412,8 @@ func (d *Dir) regularOrMissing(name string) error {
 	if err != nil {
 		return err
 	}
-	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s: not a regular file", filepath.Join(d.path, name))
+	if fi.Mode().Type() != kind {
+		return fmt.Errorf("%s: not %s", filepath.Join(d.path, name), what)
 	}
 	return nil
 }

@@ -9,3 +9,4 @@ All notable changes to eehelper. A pull request adds its line under Unreleased. 
 - `nginx-test` and `nginx-reload`, and one way to run a program: fixed environment, time limit, capped output. Every resource limit gets a fixed value before a command runs.
 - Site users: one Linux user per site, the site list root keeps, and three commands, `site-user-create`, `run-as` and `releases-own`.
 - A review of all code so far: simpler code, and a test that allows only the two modules and starts programs only through one package. `nproc` and `sigpending` get the kernel's default, no longer unlimited.
+- vhosts: `vhost-write` writes a site's nginx vhost from one fixed text, `vhost-enable` and `vhost-disable` switch it on and off, `vhost-remove` takes it away. Only for a domain on the site list.

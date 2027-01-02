@@ -12,6 +12,7 @@ import (
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
 	"github.com/eeploi/eehelper/internal/siteuser"
+	"github.com/eeploi/eehelper/internal/vhost"
 )
 
 // Arg is one argument a command takes.
@@ -89,6 +90,30 @@ var Commands = []Command{
 		Args:    []Arg{{"user", argtype.SiteUser}},
 		Summary: "Give the site's releases back to the site user.",
 		Run:     func(env Env, a []string) error { return siteuser.ReleasesOwn(env, a[0]) },
+	},
+	{
+		Name:    "vhost-write",
+		Args:    []Arg{{"domain", argtype.Domain}, {"user", argtype.SiteUser}, {"php-version", argtype.PHPVersion}},
+		Summary: "Write the nginx vhost of a site user's domain.",
+		Run:     func(env Env, a []string) error { return vhost.Write(env, a[0], a[1], a[2]) },
+	},
+	{
+		Name:    "vhost-enable",
+		Args:    []Arg{{"domain", argtype.Domain}},
+		Summary: "Link the vhost into sites-enabled.",
+		Run:     func(env Env, a []string) error { return vhost.Enable(env, a[0]) },
+	},
+	{
+		Name:    "vhost-disable",
+		Args:    []Arg{{"domain", argtype.Domain}},
+		Summary: "Take the vhost's link out of sites-enabled.",
+		Run:     func(env Env, a []string) error { return vhost.Disable(env, a[0]) },
+	},
+	{
+		Name:    "vhost-remove",
+		Args:    []Arg{{"domain", argtype.Domain}},
+		Summary: "Remove the vhost and its link.",
+		Run:     func(env Env, a []string) error { return vhost.Remove(env, a[0]) },
 	},
 }
 

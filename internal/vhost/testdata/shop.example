@@ -1,0 +1,45 @@
+# Written by eehelper (vhost-write). Do not edit: eehelper writes this file whole.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name shop.example;
+    return 301 https://shop.example$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name shop.example;
+    root /srv/sites/shop_example/shop.example/current/public;
+    # nginx follows a link in the site only when the link and its target have the same owner.
+    disable_symlinks if_not_owner from=/srv/sites/shop_example;
+
+    ssl_certificate /etc/nginx/ssl/shop.example.crt;
+    ssl_certificate_key /etc/nginx/ssl/shop.example.key;
+
+    index index.php;
+    charset utf-8;
+
+    access_log /var/log/nginx/shop.example-access.log;
+    error_log /var/log/nginx/shop.example-error.log;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ ^/index\.php(/|$) {
+        fastcgi_pass unix:/run/php/php8.4-fpm-shop_example.sock;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        include fastcgi_params;
+        fastcgi_hide_header X-Powered-By;
+    }
+
+    location ~ \.php$ {
+        return 404;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}

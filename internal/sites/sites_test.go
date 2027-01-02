@@ -18,29 +18,38 @@ const good = "# Written by eehelper.\n\nDOMAIN=shop.example\nHOME=/srv/sites/sho
 
 func TestParse(t *testing.T) {
 	s, err := Parse("shop_example", []byte(good))
-	if err != nil || s != (Site{"shop.example"}) {
+	if err != nil || s != (Site{Domain: "shop.example"}) {
 		t.Fatalf("got %+v, %v", s, err)
+	}
+	// VHOST may come before DOMAIN.
+	s, err = Parse("shop_example", []byte("VHOST=/etc/nginx/sites-available/shop.example\n"+good))
+	if err != nil || s != (Site{Domain: "shop.example", VHost: true}) {
+		t.Fatalf("with VHOST: got %+v, %v", s, err)
 	}
 }
 
 func TestParseRefused(t *testing.T) {
 	for name, text := range map[string]string{
-		"a bad line":         good + "OTHER=1\n",
-		"no =":               good + "DOMAIN\n",
-		"lower case key":     "domain=shop.example\nHOME=/srv/sites/shop_example\n",
-		"a space":            "DOMAIN = shop.example\nHOME=/srv/sites/shop_example\n",
-		"a bad domain":       "DOMAIN=shop\nHOME=/srv/sites/shop_example\n",
-		"an empty domain":    "DOMAIN=\nHOME=/srv/sites/shop_example\n",
-		"a command":          "DOMAIN=$(id).example\nHOME=/srv/sites/shop_example\n",
-		"carriage return":    "DOMAIN=shop.example\r\nHOME=/srv/sites/shop_example\n",
-		"another home":       "DOMAIN=shop.example\nHOME=/srv/sites/shop_other\n",
-		"a home with a link": "DOMAIN=shop.example\nHOME=/srv/sites/shop_example/../x\n",
-		"DOMAIN twice":       good + "DOMAIN=shop.example\n",
-		"HOME twice":         good + "HOME=/srv/sites/shop_example\n",
-		"no DOMAIN":          "HOME=/srv/sites/shop_example\n",
-		"no HOME":            "DOMAIN=shop.example\n",
-		"empty":              "",
-		"too large":          good + strings.Repeat("#", MaxSize),
+		"a bad line":             good + "OTHER=1\n",
+		"no =":                   good + "DOMAIN\n",
+		"lower case key":         "domain=shop.example\nHOME=/srv/sites/shop_example\n",
+		"a space":                "DOMAIN = shop.example\nHOME=/srv/sites/shop_example\n",
+		"a bad domain":           "DOMAIN=shop\nHOME=/srv/sites/shop_example\n",
+		"an empty domain":        "DOMAIN=\nHOME=/srv/sites/shop_example\n",
+		"a command":              "DOMAIN=$(id).example\nHOME=/srv/sites/shop_example\n",
+		"carriage return":        "DOMAIN=shop.example\r\nHOME=/srv/sites/shop_example\n",
+		"another home":           "DOMAIN=shop.example\nHOME=/srv/sites/shop_other\n",
+		"a home with a link":     "DOMAIN=shop.example\nHOME=/srv/sites/shop_example/../x\n",
+		"DOMAIN twice":           good + "DOMAIN=shop.example\n",
+		"HOME twice":             good + "HOME=/srv/sites/shop_example\n",
+		"no DOMAIN":              "HOME=/srv/sites/shop_example\n",
+		"no HOME":                "DOMAIN=shop.example\n",
+		"another domain's vhost": good + "VHOST=/etc/nginx/sites-available/blog.example\n",
+		"a vhost elsewhere":      good + "VHOST=/etc/nginx/conf.d/shop.example\n",
+		"an empty VHOST":         good + "VHOST=\n",
+		"VHOST twice":            good + "VHOST=/etc/nginx/sites-available/shop.example\nVHOST=/etc/nginx/sites-available/shop.example\n",
+		"empty":                  "",
+		"too large":              good + strings.Repeat("#", MaxSize),
 	} {
 		if s, err := Parse("shop_example", []byte(text)); err == nil {
 			t.Errorf("%s: took %+v", name, s)
@@ -49,10 +58,15 @@ func TestParseRefused(t *testing.T) {
 }
 
 func TestFormatParses(t *testing.T) {
-	s := Site{"shop.example"}
+	s := Site{Domain: "shop.example"}
 	text := s.Format("shop_example")
 	if got, err := Parse("shop_example", text); err != nil || got != s || !strings.HasSuffix(string(text), "\nHOME=/srv/sites/shop_example\n") {
 		t.Fatalf("got %+v, %v from %q", got, err, text)
+	}
+	s.VHost = true
+	text = s.Format("shop_example")
+	if got, err := Parse("shop_example", text); err != nil || got != s || !strings.HasSuffix(string(text), "\nVHOST=/etc/nginx/sites-available/shop.example\n") {
+		t.Fatalf("with VHOST: got %+v, %v from %q", got, err, text)
 	}
 }
 
@@ -101,7 +115,7 @@ func TestOpenMakesTheFolder(t *testing.T) {
 func TestWriteReadRemove(t *testing.T) {
 	c := config(t, true)
 	l := open(t, c, false)
-	s := Site{"shop.example"}
+	s := Site{Domain: "shop.example"}
 	if err := l.Write("shop_example", s); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +140,7 @@ func TestNotASiteUser(t *testing.T) {
 		if _, err := l.Read(user); err == nil {
 			t.Errorf("read %q", user)
 		}
-		if err := l.Write(user, Site{"a.example"}); err == nil {
+		if err := l.Write(user, Site{Domain: "a.example"}); err == nil {
 			t.Errorf("wrote %q", user)
 		}
 	}
@@ -160,6 +174,25 @@ func TestAll(t *testing.T) {
 	}
 	if len(all) != 2 || all["shop_example"].Domain != "shop.example" || all["blog_example"].Domain != "blog.example" {
 		t.Fatalf("got %+v", all)
+	}
+}
+
+// TestOwner: the one user a domain is listed for, none, or damage when two
+// users list it.
+func TestOwner(t *testing.T) {
+	c := config(t, true)
+	l := open(t, c, false)
+	writeFile(t, c, "shop_example", good, 0o644)
+	writeFile(t, c, "blog_example", "DOMAIN=blog.example\nHOME=/srv/sites/blog_example\n", 0o644)
+	if user, s, err := l.Owner("shop.example"); err != nil || user != "shop_example" || s.Domain != "shop.example" {
+		t.Fatalf("got %q, %+v, %v", user, s, err)
+	}
+	if user, _, err := l.Owner("other.example"); err != nil || user != "" {
+		t.Fatalf("not listed: got %q, %v", user, err)
+	}
+	writeFile(t, c, "shop_other", "DOMAIN=shop.example\nHOME=/srv/sites/shop_other\n", 0o644)
+	if user, _, err := l.Owner("shop.example"); err == nil {
+		t.Fatalf("listed twice: got %q", user)
 	}
 }
 

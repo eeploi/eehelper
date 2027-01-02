@@ -24,6 +24,8 @@ eehelper runs only through sudo, as that user. `version` and `--help` run for an
 
 Site users need the `acl` package, for `setfacl`.
 
+vhosts need `/etc/nginx/sites-available` and `sites-enabled`, and an `nginx.conf` that includes `sites-enabled/*`. `/var/log/nginx` must be root's, not writable by group or others.
+
 ## Build
 
 You need git and Go 1.21 or newer. Go fetches the version that `go.mod` pins.

@@ -136,8 +136,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-15: Files are written whole
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #2
-- **What:** one function writes a file in a trusted folder (D-13), through `os.Root`. It writes a temp file in the same folder, sets the mode, gives it to the effective user and syncs it. Then it renames it over the target. A target that is there must be a regular file: a link, a folder or anything else is refused. A mode above 755 is refused. After a failure no temp file stays.
+- **Decided:** 2027-01-01, PR #2; links in PR #6
+- **What:** one function writes a file in a trusted folder (D-13), through `os.Root`. It writes a temp file in the same folder, sets the mode, gives it to the effective user and syncs it. Then it renames it over the target. A target that is there must be a regular file: a link, a folder or anything else is refused. A mode above 755 is refused. After a failure no temp file stays. A link is made the same way: under a temp name, then renamed over the target, which must be a link or missing.
 - **Why:** a reader sees the old file or the new one, never half of one. A link can't send root's write somewhere else.
 - **Accepted:** a crash between the create and the rename can leave a temp file, `.<name>.tmp-<random>`.
 - **Where:** `internal/trust/trust.go`
@@ -187,8 +187,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-21: The site list
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #4. From the bash helper's site registry.
-- **What:** root keeps one file per site user, `/etc/eehelper/sites/<user>`, mode 644. The folder is 755 and made when missing. Both are read and written through `internal/trust` (D-13, D-15). A file holds `KEY=value` lines, parsed like the config (D-14). `DOMAIN` (a domain, D-17) and `HOME` (`/srv/sites/<user>`) are each there once. Later commands add their own keys. Any other line is refused. A name in the folder that starts with `.` is skipped: the lock and temp files. Any other name must be a site user's, with a file that reads, or every command that reads the list refuses. A writer holds a lock on `.lock` in the folder, from its domain check until its change is done.
+- **Decided:** 2027-01-01, PR #4. From the bash helper's site registry. `VHOST` in PR #6.
+- **What:** root keeps one file per site user, `/etc/eehelper/sites/<user>`, mode 644. The folder is 755 and made when missing. Both are read and written through `internal/trust` (D-13, D-15). A file holds `KEY=value` lines, parsed like the config (D-14). `DOMAIN` (a domain, D-17) and `HOME` (`/srv/sites/<user>`) are each there once. `VHOST`, once `vhost-write` wrote the vhost, is there once too, and must be `/etc/nginx/sites-available/<domain>` of its `DOMAIN` (D-27). Later commands add their own keys. Any other line is refused. A name in the folder that starts with `.` is skipped: the lock and temp files. Any other name must be a site user's, with a file that reads, or every command that reads the list refuses. A writer holds a lock on `.lock` in the folder, from its domain check until its change is done.
 - **Why:** the list says which site users were made, and for which domain. Two calls at once can't list one domain twice. Only root writes the folder, so a file that doesn't read is damage: a guess would be worse than a stop.
 - **Where:** `internal/sites/sites.go`, `internal/siteuser/create.go`
 
@@ -227,3 +227,45 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Why:** the site user owns its home and all in it, and could swap a folder for a link. `find` starts in the folder that was checked, whatever its path names by then. `chown` runs from each file's own folder and changes a link itself, never what it points to. A hard link could lead to a file of root's elsewhere, so only single-link files and links change, and only with the kernel's hard link protection on. A device, fifo or socket never changes. A release can hold tens of thousands of folders, more than the runner's minute allows.
 - **Accepted:** a few seconds per deploy, with one `chown` per folder that has files to hand back. A hard-linked file in a release stays with root or the deploy user. `find` looks up `releases` by name when it starts. If the site user swapped it for a link by then, `find` doesn't follow it, and the link is the site user's own.
 - **Where:** `internal/siteuser/releases.go`
+
+## D-26: Where a vhost lives
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #6. From the bash helper's vhost commands.
+- **What:** a site's vhost is always `/etc/nginx/sites-available/<domain>`. The link `/etc/nginx/sites-enabled/<domain>` points to it, by its absolute path. `/etc/nginx` and both folders must be trusted folders (D-13), and every file goes through `internal/trust`. A `sites-enabled` entry for the domain that isn't that link is refused: a regular file, a folder or a link to anywhere else. Every vhost command takes only a domain on the site list (D-21). It holds the list's lock from that check until its change is done. None of them tests or reloads nginx: the app calls `nginx-test` and `nginx-reload` after them (D-20).
+- **Why:** eehelper writes only its own vhost, from its own text (D-27), so it needs no nginx parser. The bash helper's checks of a vhost someone else wrote (its D-6, D-8 and D-9) don't return. The lock keeps `vhost-enable` from linking a vhost that `vhost-remove` takes away at the same time.
+- **Accepted:** the vhost names the certificate and key in `/etc/nginx/ssl`, and `fastcgi_params` in `/etc/nginx`. The vhost commands don't check them. The certificate commands check their folder.
+- **Where:** `internal/vhost/vhost.go`
+
+## D-27: vhost-write writes its own text
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #6. From the bash helper's `vhost-write`.
+- **What:** `vhost-write <domain> <user> <php-version>` writes the vhost whole (D-15), mode 644, from the one text in the code. The only values in it are the checked domain, site user and PHP version (D-17). The domain must be the one listed for that site user (D-22). The site list then gets `VHOST` (D-21). Port 80 redirects to `https://<domain>`, never to the host the client sent. Port 443 has SSL and HTTP/2, on IPv4 and IPv6. The root is `/srv/sites/<user>/<domain>/current/public`, with `disable_symlinks if_not_owner from=/srv/sites/<user>`. The certificate and key are `/etc/nginx/ssl/<domain>.crt` and `.key`. The logs are `/var/log/nginx/<domain>-access.log` and `-error.log`. PHP goes to `/run/php/php<version>-fpm-<user>.sock`. The first line says eehelper wrote the file and it must not be edited.
+- **Why:** nginx's root process reads the vhost. No text from the caller reaches it, only three values whose types hold no character nginx reads as more than a name. A domain listed for another site user can't get this user's vhost.
+- **Where:** `internal/vhost/vhost.go`, `internal/vhost/text.go`
+
+## D-28: Only index.php runs
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #6. From the bash helper, D-49.
+- **What:** the vhost hands only `index.php` to PHP-FPM, with Laravel's own block: `location ~ ^/index\.php(/|$)`, with `X-Powered-By` hidden. That block comes first, as nginx takes the first regex location that matches. Every other address that ends in `.php` answers 404. Dot files are denied, except `.well-known`.
+- **Why:** with `location ~ \.php$`, every `.php` file under `public/` would run as the site user, such as an upload an app keeps under its client's file name. A Laravel app needs only its front controller.
+- **Accepted:** an app with a second PHP entry file next to `index.php` doesn't work.
+- **Where:** `internal/vhost/text.go`
+
+## D-29: nginx's log folder stays root's alone
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #6. From the bash helper, D-7.
+- **What:** `vhost-write` and `vhost-enable` refuse when `/var/log/nginx` isn't a trusted folder (D-13). A folder nginx's user owns is refused too, also when nobody else can write to it. CI tests that as root. The vhost's two logs in it must be regular files, or not there yet.
+- **Why:** nginx's root process opens the vhost's logs. Whoever owns the folder could swap a log for a link, and root would write where it points on the next reload (CVE-2016-1247).
+- **Where:** `internal/vhost/vhost.go`, `.github/workflows/ci.yml`
+
+## D-30: vhost-enable, vhost-disable and vhost-remove
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #6. From the bash helper's commands of the same names.
+- **What:** `vhost-enable <domain>` refuses when the site list has no `VHOST` for the domain, or the vhost file isn't there, or isn't a trusted file (D-13). So it links only a vhost `vhost-write` wrote. It makes the link under a temp name and renames it into place (D-15); a link that is there changes nothing. `vhost-disable <domain>` takes away only the link; without one it changes nothing. `vhost-remove <domain>` runs every check first. Then it takes away the link, then the file, then `VHOST` from the site list.
+- **Why:** nginx never reads a link that is half there. A refused call changes nothing.
+- **Where:** `internal/vhost/vhost.go`

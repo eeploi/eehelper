@@ -7,6 +7,17 @@ import (
 	"github.com/eeploi/eehelper/internal/program"
 )
 
+const (
+	// Available holds the vhosts, and Enabled the links nginx reads, in Dir.
+	Available = "sites-available"
+	Enabled   = "sites-enabled"
+	// LogDir is where nginx writes its logs, as root.
+	LogDir = "/var/log/nginx"
+)
+
+// VHost is the vhost file of domain.
+func VHost(domain string) string { return Dir + "/" + Available + "/" + domain }
+
 // The programs the commands run.
 var (
 	testConfig = program.Program{Path: "/usr/sbin/nginx", Args: []string{"-t"}}

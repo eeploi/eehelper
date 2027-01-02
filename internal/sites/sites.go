@@ -4,9 +4,11 @@ package sites
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/eeploi/eehelper/internal/argtype"
+	"github.com/eeploi/eehelper/internal/nginx"
 	"github.com/eeploi/eehelper/internal/trust"
 )
 
@@ -30,6 +32,9 @@ func Home(user string) string { return HomeRoot + "/" + user }
 // user's home.
 type Site struct {
 	Domain string
+	// VHost is set once vhost-write wrote the domain's vhost: the line
+	// VHOST=<the vhost file of Domain>.
+	VHost bool
 }
 
 // Parse reads the list file of the site user user.
@@ -37,12 +42,13 @@ type Site struct {
 // D-21: line by line, never run, like the config. Empty lines and lines that
 // start with # are skipped. Every other line is KEY=value with a known key,
 // each at most once, its value checked: DOMAIN a domain, HOME the user's
-// home. Both must be there.
+// home, VHOST the vhost file of DOMAIN. DOMAIN and HOME must be there.
 func Parse(user string, data []byte) (Site, error) {
 	if len(data) > MaxSize {
 		return Site{}, fmt.Errorf("larger than %d bytes", MaxSize)
 	}
 	var s Site
+	var vhost string
 	seen := map[string]bool{}
 	for i, line := range strings.Split(string(data), "\n") {
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -55,8 +61,11 @@ func Parse(user string, data []byte) (Site, error) {
 			valid, s.Domain = argtype.Domain.Valid(value), value
 		case "HOME":
 			valid = value == Home(user)
+		case "VHOST":
+			// Checked against DOMAIN below, which may come after it.
+			valid, vhost, s.VHost = true, value, true
 		default:
-			return Site{}, fmt.Errorf("line %d is not DOMAIN=<domain> or HOME=%s", i+1, Home(user))
+			return Site{}, fmt.Errorf("line %d is not DOMAIN=<domain>, HOME=%s or VHOST=<file>", i+1, Home(user))
 		}
 		if !valid {
 			return Site{}, fmt.Errorf("line %d: %s is not valid", i+1, key)
@@ -71,12 +80,19 @@ func Parse(user string, data []byte) (Site, error) {
 			return Site{}, fmt.Errorf("no %s line", key)
 		}
 	}
+	if s.VHost && vhost != nginx.VHost(s.Domain) {
+		return Site{}, fmt.Errorf("VHOST is not %s", nginx.VHost(s.Domain))
+	}
 	return s, nil
 }
 
 // Format is the text of the list file of user for s.
 func (s Site) Format(user string) []byte {
-	return []byte(header + "DOMAIN=" + s.Domain + "\nHOME=" + Home(user) + "\n")
+	text := header + "DOMAIN=" + s.Domain + "\nHOME=" + Home(user) + "\n"
+	if s.VHost {
+		text += "VHOST=" + nginx.VHost(s.Domain) + "\n"
+	}
+	return []byte(text)
 }
 
 // List is the site list's folder, held open.
@@ -143,6 +159,30 @@ func (l *List) All() (map[string]Site, error) {
 		all[name] = s
 	}
 	return all, nil
+}
+
+// Owner reads every list file, as All does, and returns the site user
+// domain is listed for, with its site. user is "" when none is. A domain
+// listed for two users is damage: only root writes the list.
+func (l *List) Owner(domain string) (user string, s Site, err error) {
+	all, err := l.All()
+	if err != nil {
+		return "", Site{}, err
+	}
+	var found []string
+	for u, s := range all {
+		if s.Domain == domain {
+			found = append(found, u)
+		}
+	}
+	if len(found) > 1 {
+		slices.Sort(found)
+		return "", Site{}, fmt.Errorf("%s is listed for more than one site user: %s", domain, strings.Join(found, ", "))
+	}
+	if len(found) == 0 {
+		return "", Site{}, nil
+	}
+	return found[0], all[found[0]], nil
 }
 
 // Write writes the list file of user, whole (D-15).

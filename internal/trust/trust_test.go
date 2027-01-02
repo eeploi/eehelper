@@ -431,3 +431,63 @@ func TestLockRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestSymlink: a new link, a link replaced, and no temp link left.
+func TestSymlink(t *testing.T) {
+	dir := folder(t)
+	d := open(t, dir)
+	for _, target := range []string{"/a/b", "/c/d"} {
+		if err := d.Symlink(target, "l"); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := d.Readlink("l"); err != nil || got != target {
+			t.Fatalf("got %q, %v", got, err)
+		}
+		if got := entries(t, dir); len(got) != 2 {
+			t.Fatalf("left %q", got)
+		}
+	}
+}
+
+// TestSymlinkRefused: a file, a folder or a path is never replaced by a
+// link, and no temp link stays.
+func TestSymlinkRefused(t *testing.T) {
+	dir := folder(t)
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := open(t, dir)
+	for _, name := range []string{"f", "sub", "sub/l", "..", ""} {
+		if err := d.Symlink("/a/b", name); err == nil {
+			t.Errorf("%q: replaced", name)
+		}
+	}
+	if got := entries(t, dir); len(got) != 2 {
+		t.Fatalf("left %q", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "f")); err != nil || string(data) != "content\n" {
+		t.Fatalf("f: %q, %v", data, err)
+	}
+}
+
+// TestCheckFile: a trusted file passes; a missing one, a link, a folder and
+// a file others can write don't.
+func TestCheckFile(t *testing.T) {
+	dir := folder(t)
+	write(t, filepath.Join(dir, "open"), "", 0o666)
+	if err := os.Symlink("f", filepath.Join(dir, "l")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := open(t, dir)
+	if err := d.CheckFile("f"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"missing", "open", "l", "sub", "../etc/f"} {
+		if err := d.CheckFile(name); err == nil {
+			t.Errorf("%q: passed", name)
+		}
+	}
+}
