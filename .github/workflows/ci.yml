@@ -372,15 +372,20 @@ jobs:
           [ -z "$(grep '^SCHEDULER=' /etc/eehelper/sites/shop_example || true)" ]
 
       # The runner gets back what the nginx step stopped on port 443, after
-      # nginx itself stopped.
+      # nginx itself stopped. The runner is thrown away after the job, so a
+      # unit that doesn't start again is a warning, not a failure.
       - name: Give port 443 back to the runner
         if: always()
         run: |
           [ -s "$RUNNER_TEMP/port-443-units" ] || exit 0
-          sudo systemctl stop nginx
+          sudo systemctl stop nginx || true
           while read -r unit; do
-            sudo systemctl start "$unit"
-            echo "port 443: started $unit again"
+            if sudo systemctl start "$unit"; then
+              echo "port 443: started $unit again"
+            else
+              echo "::warning::port 443: $unit did not start again"
+              sudo systemctl status "$unit" --no-pager -n 5 || true
+            fi
           done < "$RUNNER_TEMP/port-443-units"
 
   govulncheck:
