@@ -9,6 +9,7 @@ import (
 
 	"github.com/eeploi/eehelper/internal/argtype"
 	"github.com/eeploi/eehelper/internal/nginx"
+	"github.com/eeploi/eehelper/internal/php"
 	"github.com/eeploi/eehelper/internal/trust"
 )
 
@@ -35,6 +36,9 @@ type Site struct {
 	// VHost is set once vhost-write wrote the domain's vhost: the line
 	// VHOST=<the vhost file of Domain>.
 	VHost bool
+	// PHP is the PHP version of the site's pool, once php-pool-write wrote
+	// it: the line POOL=<the pool file of the user for that version>.
+	PHP string
 }
 
 // Parse reads the list file of the site user user.
@@ -42,7 +46,8 @@ type Site struct {
 // D-21: line by line, never run, like the config. Empty lines and lines that
 // start with # are skipped. Every other line is KEY=value with a known key,
 // each at most once, its value checked: DOMAIN a domain, HOME the user's
-// home, VHOST the vhost file of DOMAIN. DOMAIN and HOME must be there.
+// home, VHOST the vhost file of DOMAIN, POOL the user's pool file for a PHP
+// version. DOMAIN and HOME must be there.
 func Parse(user string, data []byte) (Site, error) {
 	if len(data) > MaxSize {
 		return Site{}, fmt.Errorf("larger than %d bytes", MaxSize)
@@ -64,8 +69,10 @@ func Parse(user string, data []byte) (Site, error) {
 		case "VHOST":
 			// Checked against DOMAIN below, which may come after it.
 			valid, vhost, s.VHost = true, value, true
+		case "POOL":
+			s.PHP, valid = poolVersion(user, value)
 		default:
-			return Site{}, fmt.Errorf("line %d is not DOMAIN=<domain>, HOME=%s or VHOST=<file>", i+1, Home(user))
+			return Site{}, fmt.Errorf("line %d is not DOMAIN=<domain>, HOME=%s, VHOST=<file> or POOL=<file>", i+1, Home(user))
 		}
 		if !valid {
 			return Site{}, fmt.Errorf("line %d: %s is not valid", i+1, key)
@@ -92,7 +99,21 @@ func (s Site) Format(user string) []byte {
 	if s.VHost {
 		text += "VHOST=" + nginx.VHost(s.Domain) + "\n"
 	}
+	if s.PHP != "" {
+		text += "POOL=" + php.PoolFile(s.PHP, user) + "\n"
+	}
 	return []byte(text)
+}
+
+// poolVersion reads the PHP version from file, the pool file of user for
+// that version. ok is false when file is no such pool file.
+func poolVersion(user, file string) (v string, ok bool) {
+	rest, _ := strings.CutPrefix(file, php.Dir+"/")
+	v, _, _ = strings.Cut(rest, "/")
+	if !argtype.PHPVersion.Valid(v) || file != php.PoolFile(v, user) {
+		return "", false
+	}
+	return v, true
 }
 
 // List is the site list's folder, held open.

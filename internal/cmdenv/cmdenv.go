@@ -33,4 +33,6 @@ type System struct {
 	Srv       string // the folder with the homes' folder, sites
 	ProcFS    string // the folder with protected_hardlinks
 	Setfacl   string // setfacl, which must be there
+	PHP       string // the folder with a folder per PHP version
+	Sbin      string // the folder with php-fpm<version>, which must be there
 }

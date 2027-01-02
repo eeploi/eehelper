@@ -187,8 +187,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-21: The site list
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #4. From the bash helper's site registry. `VHOST` in PR #6.
-- **What:** root keeps one file per site user, `/etc/eehelper/sites/<user>`, mode 644. The folder is 755 and made when missing. Both are read and written through `internal/trust` (D-13, D-15). A file holds `KEY=value` lines, parsed like the config (D-14). `DOMAIN` (a domain, D-17) and `HOME` (`/srv/sites/<user>`) are each there once. `VHOST`, once `vhost-write` wrote the vhost, is there once too, and must be `/etc/nginx/sites-available/<domain>` of its `DOMAIN` (D-27). Later commands add their own keys. Any other line is refused. A name in the folder that starts with `.` is skipped: the lock and temp files. Any other name must be a site user's, with a file that reads, or every command that reads the list refuses. A writer holds a lock on `.lock` in the folder, from its domain check until its change is done.
+- **Decided:** 2027-01-01, PR #4. From the bash helper's site registry. `VHOST` in PR #6. `POOL` in PR #8.
+- **What:** root keeps one file per site user, `/etc/eehelper/sites/<user>`, mode 644. The folder is 755 and made when missing. Both are read and written through `internal/trust` (D-13, D-15). A file holds `KEY=value` lines, parsed like the config (D-14). `DOMAIN` (a domain, D-17) and `HOME` (`/srv/sites/<user>`) are each there once. `VHOST`, once `vhost-write` wrote the vhost, is there once too, and must be `/etc/nginx/sites-available/<domain>` of its `DOMAIN` (D-27). `POOL`, once `php-pool-write` wrote the pool, is there once too, and must be `/etc/php/<version>/fpm/pool.d/<user>.conf` of its own user, with a PHP version (D-35). Later commands add their own keys. Any other line is refused. A name in the folder that starts with `.` is skipped: the lock and temp files. Any other name must be a site user's, with a file that reads, or every command that reads the list refuses. A writer holds a lock on `.lock` in the folder, from its domain check until its change is done.
 - **Why:** the list says which site users were made, and for which domain. Two calls at once can't list one domain twice. Only root writes the folder, so a file that doesn't read is damage: a guess would be worse than a stop.
 - **Where:** `internal/sites/sites.go`, `internal/siteuser/create.go`
 
@@ -303,3 +303,38 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Why:** nginx's next test would fail on an enabled vhost without its certificate, and no site could be reloaded. A call that stops halfway leaves the key, which `ssl-csr` keeps using.
 - **Accepted:** the guard holds one way only. `vhost-enable` doesn't check for the certificate, so `ssl-remove` and then `vhost-enable` leave an enabled vhost without one. `nginx-test` then fails, and the app reloads nothing until `ssl-write` or `vhost-disable`. The app calls `ssl-write` before `vhost-enable`.
 - **Where:** `internal/cert/cert.go`
+
+## D-35: Where a site's PHP-FPM pool lives
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #8. From the bash helper's `php-pool-write`.
+- **What:** a site's pool is `/etc/php/<version>/fpm/pool.d/<user>.conf`. `/etc/php`, the version's folder, its `fpm` and `pool.d` must be trusted folders (D-13), and every file goes through `internal/trust`. PHP-FPM counts as installed for a version when those folders are and `/usr/sbin/php-fpm<version>` is there. Otherwise both PHP commands refuse. `php-pool-write` takes only a site user on the site list, with the checks of D-22. It holds the list's lock from that check until its change is done, and reads every list file, as a vhost command does (D-21, D-26). The site list then gets `POOL`. One pool per site: a site whose list names another version's pool is refused. The stock `[www]` pool and the other files in `pool.d` are never touched. Server-wide PHP settings are the setup's: OPcache's permission check, upload progress off and the stock pool locked.
+- **Why:** PHP-FPM's root process reads the pool, so only root may change it or its folders. A site user's name has an `_`, so its pool is never the stock `www.conf`, and the bash helper's name prefix for pools doesn't return. The bash helper rewrote OPcache's settings for servers it didn't set up. With new servers only, that doesn't return.
+- **Accepted:** a site can't move to another PHP version. A server has one, the setup's, and the app never switches it. Switching comes with the feature that needs it.
+- **Where:** `internal/php/php.go`, `internal/pool/pool.go`, `internal/siteuser/siteuser.go`
+
+## D-36: php-pool-write writes its own text, and puts it back when PHP-FPM refuses it
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #8. From the bash helper's `php-pool-write`.
+- **What:** `php-pool-write <php-version> <user>` writes the pool whole (D-15), mode 644, from the one text in the code. The only values in it are the checked site user and PHP version (D-17), and nginx's user as D-22 reads it. The pool `[<user>]` runs as the site user and its group. It listens on `/run/php/php<version>-fpm-<user>.sock`, the socket the vhost names (D-27), with `listen.owner` nginx's user, `listen.mode = 0600` and no `listen.group`. Workers start on demand: at most 5, idle 10 seconds, 500 requests each, 60 seconds a request. The first line says eehelper wrote the file and it must not be edited. A pool file that is there must be a trusted file. Every check comes first. Then `/usr/sbin/php-fpm<version> -t` runs through the runner (D-19). When it fails, the previous pool goes back whole, or the new one goes when there was none. The test's output goes to stderr, exit 1. Then the site list gets `POOL`. Then `/usr/bin/systemctl reload php<version>-fpm`.
+- **Why:** PHP-FPM's root process reads the pool. No text from the caller reaches it, only three values whose types hold no space, `=`, `;`, quote, bracket or line break. Only nginx's user can open the socket, so no other site user reaches this site's PHP. A pool PHP-FPM refuses never stays to stop its next reload.
+- **Accepted:** `php-fpm -t` tests all of PHP-FPM's config, so a broken file someone else put in `pool.d` fails this call too. A pool put back gets mode 644.
+- **Where:** `internal/pool/pool.go`, `internal/pool/text.go`
+
+## D-37: Session upload progress is locked off in every pool
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #8. From the bash helper, D-43.
+- **What:** every pool `php-pool-write` writes holds `php_admin_flag[session.upload_progress.enabled] = off`. Fixed, not a setting.
+- **Why:** the setup turns it off for all of PHP, but it is a per-directory setting, so one line in a site's `.user.ini` would turn it back on for that site. A `php_admin_flag` can't be changed by `.user.ini` or `ini_set()`. Current frameworks don't use it: their upload progress comes from the browser.
+- **Accepted:** a pool eehelper doesn't write, such as the stock `[www]` pool, has only the setup's server-wide setting.
+- **Where:** `internal/pool/text.go`
+
+## D-38: php-fpm-reload
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #8. From the bash helper's `php-fpm-reload`.
+- **What:** `php-fpm-reload <php-version>` runs `/usr/bin/systemctl reload php<version>-fpm`. It refuses when that version isn't installed (D-35). It prints what systemctl printed, on stdout, also when it fails. A program that fails gives exit 1.
+- **Why:** systemd runs PHP-FPM, so the reload goes through it, as nginx's does (D-20). The bash helper called `service`, a shell script around `systemctl`.
+- **Where:** `internal/php/php.go`

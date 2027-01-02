@@ -28,6 +28,8 @@ vhosts need `/etc/nginx/sites-available` and `sites-enabled`, and an `nginx.conf
 
 Certificates live in `/etc/nginx/ssl`, root's and not writable by group or others. `ssl-csr` makes it when it is missing. The private key never leaves the server.
 
+PHP-FPM needs `/etc/php/<version>/fpm/pool.d`, root's and not writable by group or others, and `/usr/sbin/php-fpm<version>`. eehelper writes only each site's own pool. The setup owns the rest: OPcache's permission check on (`opcache.validate_permission`), session upload progress off, and the stock `[www]` pool locked.
+
 ## Build
 
 You need git and Go 1.21 or newer. Go fetches the version that `go.mod` pins.

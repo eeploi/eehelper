@@ -35,7 +35,7 @@ func Write(env Env, domain, user, php string) error {
 	if owner != user {
 		return refusal.New("%s is listed for site user %s, not %s", domain, owner, user)
 	}
-	if err := siteuser.Check(env, user); err != nil {
+	if _, err := siteuser.Check(env, user); err != nil {
 		return err
 	}
 	if err := checkLogs(env, domain); err != nil {

@@ -26,6 +26,10 @@ func TestParse(t *testing.T) {
 	if err != nil || s != (Site{Domain: "shop.example", VHost: true}) {
 		t.Fatalf("with VHOST: got %+v, %v", s, err)
 	}
+	s, err = Parse("shop_example", []byte("POOL=/etc/php/8.4/fpm/pool.d/shop_example.conf\n"+good))
+	if err != nil || s != (Site{Domain: "shop.example", PHP: "8.4"}) {
+		t.Fatalf("with POOL: got %+v, %v", s, err)
+	}
 }
 
 func TestParseRefused(t *testing.T) {
@@ -48,6 +52,13 @@ func TestParseRefused(t *testing.T) {
 		"a vhost elsewhere":      good + "VHOST=/etc/nginx/conf.d/shop.example\n",
 		"an empty VHOST":         good + "VHOST=\n",
 		"VHOST twice":            good + "VHOST=/etc/nginx/sites-available/shop.example\nVHOST=/etc/nginx/sites-available/shop.example\n",
+		"another user's pool":    good + "POOL=/etc/php/8.4/fpm/pool.d/shop_other.conf\n",
+		"a pool elsewhere":       good + "POOL=/etc/php/8.4/fpm/conf.d/shop_example.conf\n",
+		"a pool with a bad PHP":  good + "POOL=/etc/php/8.40/fpm/pool.d/shop_example.conf\n",
+		"a pool with ..":         good + "POOL=/etc/php/../fpm/pool.d/shop_example.conf\n",
+		"a pool without .conf":   good + "POOL=/etc/php/8.4/fpm/pool.d/shop_example\n",
+		"an empty POOL":          good + "POOL=\n",
+		"POOL twice":             good + "POOL=/etc/php/8.4/fpm/pool.d/shop_example.conf\nPOOL=/etc/php/8.3/fpm/pool.d/shop_example.conf\n",
 		"empty":                  "",
 		"too large":              good + strings.Repeat("#", MaxSize),
 	} {
@@ -67,6 +78,11 @@ func TestFormatParses(t *testing.T) {
 	text = s.Format("shop_example")
 	if got, err := Parse("shop_example", text); err != nil || got != s || !strings.HasSuffix(string(text), "\nVHOST=/etc/nginx/sites-available/shop.example\n") {
 		t.Fatalf("with VHOST: got %+v, %v from %q", got, err, text)
+	}
+	s.PHP = "8.4"
+	text = s.Format("shop_example")
+	if got, err := Parse("shop_example", text); err != nil || got != s || !strings.HasSuffix(string(text), "\nPOOL=/etc/php/8.4/fpm/pool.d/shop_example.conf\n") {
+		t.Fatalf("with POOL: got %+v, %v from %q", got, err, text)
 	}
 }
 
