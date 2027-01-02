@@ -151,15 +151,20 @@ jobs:
           sudo chown root:nginx /var/log/nginx
           sudo chmod 710 /var/log/nginx
           # Port 443 is nginx's, as on a server. Some arm64 runners have their
-          # own outbound-proxy listening on 127.0.0.2:443, which keeps nginx
-          # from listening on 0.0.0.0:443. Whatever listens there is stopped.
+          # own egress proxy listening on 127.0.0.2:443, which keeps nginx
+          # from listening on 0.0.0.0:443. Whatever listens there is stopped:
+          # its systemd unit, or the process when it has none. A unit comes
+          # back in the last step.
           for pid in $(sudo ss -Htlnp 'sport = :443' | grep -o 'pid=[0-9]*' | cut -d = -f 2 | sort -u); do
             unit=$(ps -o unit= -p "$pid" || true)
-            echo "port 443: stopping pid $pid, $(ps -o comm= -p "$pid" || true), unit ${unit:-none}"
-            # Draft only: what the unit is, and whether the runner routes names to it.
-            sudo systemctl status "$pid" --no-pager -n 5 || true
-            grep -n '127\.0\.0\.2' /etc/hosts || true
-            if [[ $unit == *.service ]]; then sudo systemctl stop "$unit"; else sudo kill "$pid"; fi
+            if [[ $unit == *.service ]]; then
+              echo "port 443: stopping $unit (pid $pid, $(ps -o comm= -p "$pid" || true))"
+              sudo systemctl stop "$unit"
+              echo "$unit" >> "$RUNNER_TEMP/port-443-units"
+            else
+              echo "port 443: killing pid $pid, $(ps -o comm= -p "$pid" || true), which has no unit"
+              sudo kill "$pid"
+            fi
           done
           for _ in $(seq 50); do [ -z "$(sudo ss -Htln 'sport = :443')" ] && break; sleep 0.1; done
           [ -z "$(sudo ss -Htln 'sport = :443')" ] || { sudo ss -ltnp 'sport = :443'; exit 1; }
@@ -365,6 +370,18 @@ jobs:
           sudo "$bin" scheduler-remove shop_example
           [ ! -e "$file" ]
           [ -z "$(grep '^SCHEDULER=' /etc/eehelper/sites/shop_example || true)" ]
+
+      # The runner gets back what the nginx step stopped on port 443, after
+      # nginx itself stopped.
+      - name: Give port 443 back to the runner
+        if: always()
+        run: |
+          [ -s "$RUNNER_TEMP/port-443-units" ] || exit 0
+          sudo systemctl stop nginx
+          while read -r unit; do
+            sudo systemctl start "$unit"
+            echo "port 443: started $unit again"
+          done < "$RUNNER_TEMP/port-443-units"
 
   govulncheck:
     runs-on: ubuntu-24.04
