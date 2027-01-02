@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   go:
-    name: go (${{ matrix.arch }})
+    name: go (${{ matrix.arch }}${{ matrix.copy && format(' {0}', matrix.copy) || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +30,16 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
+          # Draft only: nine more arm64 copies, to see a rare failure sooner.
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 2}
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 3}
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 4}
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 5}
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 6}
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 7}
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 8}
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 9}
+          - {arch: arm64, runner: ubuntu-24.04-arm, copy: 10}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     env:
@@ -179,6 +189,11 @@ jobs:
           sudo "$bin" vhost-enable shop.example
           [ "$(readlink /etc/nginx/sites-enabled/shop.example)" = /etc/nginx/sites-available/shop.example ]
           sudo "$bin" nginx-test
+          # Draft only: what holds port 443, and the nginx processes, before the reload.
+          echo "before nginx-reload:"
+          sudo ss -tanp 'sport = :443' || true
+          sudo ss -ltnp || true
+          ps -o pid,ppid,user,lstart,args -C nginx || true
           sudo "$bin" nginx-reload
 
           # The site user puts a page in place. It prints PHP's version and the
@@ -195,7 +210,13 @@ jobs:
           # nginx's reload is a signal too: curl tries again while 443 isn't open yet.
           page=$(curl -sS --fail --retry 5 --retry-connrefused --retry-delay 1 --cacert "$ca/ca.crt" \
             --resolve shop.example:443:127.0.0.1 https://shop.example/) \
-            || { sudo tail -n 20 /var/log/nginx/error.log /var/log/nginx/shop.example-error.log; exit 1; }
+            || {
+              sudo tail -n 20 /var/log/nginx/error.log /var/log/nginx/shop.example-error.log
+              # What holds port 443 now, and the nginx processes.
+              sudo ss -tanp 'sport = :443' || true
+              ps -o pid,ppid,user,lstart,args -C nginx || true
+              exit 1
+            }
           echo "$page"
           [ "$page" = "PHP $php as uid $(id -u shop_example)" ]
           # ssl-remove is refused while the vhost is enabled: exit 64.
