@@ -38,7 +38,7 @@ func Write(env Env, v, user string) error {
 		return err
 	}
 	defer done()
-	nginxUser, err := siteuser.Check(env, user)
+	account, err := siteuser.Check(env, user)
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func Write(env Env, v, user string) error {
 	if err != nil {
 		return err
 	}
-	if err := dir.WriteFile(name, Text(v, user, nginxUser), 0o644); err != nil {
+	if err := dir.WriteFile(name, Text(v, user, account.NginxUser), 0o644); err != nil {
 		return err
 	}
 	if out, err := env.Programs.Run(php.TestConfig(v)); err != nil {

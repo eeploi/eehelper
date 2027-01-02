@@ -107,6 +107,19 @@ func (d *Dir) Sub(name string, create bool) (*Dir, error) {
 	return &Dir{root, at, d.uid}, nil
 }
 
+// SetGroup gives the folder d, held open, to the group gid, with mode. The
+// owner stays d's user. A mode that lets group or others write is refused,
+// so d stays trusted.
+func (d *Dir) SetGroup(gid int, mode fs.FileMode) error {
+	if mode&^0o755 != 0 {
+		return fmt.Errorf("%s: mode %#o: only 755 and less", d.path, mode)
+	}
+	if err := d.root.Chown(".", d.uid, gid); err != nil {
+		return err
+	}
+	return d.root.Chmod(".", mode)
+}
+
 // Folder opens the folder name in parent as a new os.Root. The folder is no
 // link, and it is the one name named when it was checked. Its owner and mode
 // are the caller's to check: a site user's folders are opened this way too.

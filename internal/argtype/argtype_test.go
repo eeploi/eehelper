@@ -47,6 +47,26 @@ func TestUserName(t *testing.T) {
 		[]string{"", "a", "1a", "-a", "_a", "Deploy", "de ploy", "deploy\n", "a.b", "a" + strings.Repeat("b", 32)})
 }
 
+func TestWorkerName(t *testing.T) {
+	check(t, WorkerName,
+		[]string{"queue", "a", "0", "horizon-2", "a--b", "a-", strings.Repeat("a", 63)},
+		[]string{"", "-a", "Queue", "a.b", "a_b", "a b", "a/b", "a\n", "é", strings.Repeat("a", 64)})
+}
+
+func TestPath(t *testing.T) {
+	check(t, Path,
+		[]string{"/a", "/srv/sites/shop_example/shop.example/current", "/a/.b", "/a/..b", "/a/...", "/a/b.", "/A-Z_0.9",
+			"/" + strings.Repeat("a", 254)},
+		[]string{"", "/", "a", "a/b", "//a", "/a/", "/a//b", "/.", "/..", "/a/.", "/a/..", "/a/../b", "/a/./b", "/a b", "/a\n",
+			"/a%b", "/a;b", "/a:b", "/é", "/" + strings.Repeat("a", 255)})
+}
+
+func TestProcesses(t *testing.T) {
+	check(t, Processes,
+		[]string{"1", "9", "10", "19", "20", "29", "30", "32"},
+		[]string{"", "0", "00", "01", "33", "40", "99", "100", "-1", "+1", "1 ", "1\n", "a"})
+}
+
 func TestZeroTypeTakesNothing(t *testing.T) {
 	var zero Type
 	if zero.Valid("") || zero.Valid("a") {

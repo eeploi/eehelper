@@ -18,6 +18,7 @@ import (
 	"github.com/eeploi/eehelper/internal/php"
 	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/sites"
+	"github.com/eeploi/eehelper/internal/supervisor"
 	"github.com/eeploi/eehelper/internal/trust"
 )
 
@@ -49,6 +50,9 @@ func Real(uid int) System {
 		Setfacl:   setfacl,
 		PHP:       php.Dir,
 		Sbin:      php.Sbin,
+
+		Supervisor:     supervisor.Dir,
+		SupervisorLogs: supervisor.LogDir,
 	}
 }
 
@@ -161,27 +165,42 @@ func siteUser(env Env, user string) (sites.Site, error) {
 	if err != nil {
 		return sites.Site{}, refusal.New("site list: %v", err)
 	}
-	return s, loadAccount(env, user)
+	_, err = loadAccount(env, user)
+	return s, err
+}
+
+// Account is what Check found for a site user.
+type Account struct {
+	NginxUser string // nginx's user, as D-22 reads it
+	GID       int    // the site user's own group
 }
 
 // Check checks the name and the account of user, a site user the caller
-// found in the site list (D-22), and returns nginx's user. Each failed check
-// is a refusal.
-func Check(env Env, user string) (nginxUser string, err error) {
-	nginxUser, err = checkName(env, user)
+// found in the site list (D-22). Each failed check is a refusal.
+func Check(env Env, user string) (Account, error) {
+	nginxUser, err := checkName(env, user)
 	if err != nil {
-		return "", refuse(err)
+		return Account{}, refuse(err)
 	}
-	return nginxUser, loadAccount(env, user)
+	u, err := loadAccount(env, user)
+	if err != nil {
+		return Account{}, err
+	}
+	return Account{NginxUser: nginxUser, GID: int(u.GID)}, nil
 }
 
-// loadAccount reads passwd and group, and checks the account of user.
-func loadAccount(env Env, user string) error {
+// loadAccount reads passwd and group, checks the account of user and
+// returns it.
+func loadAccount(env Env, user string) (accounts.User, error) {
 	a, err := accounts.Load(env.System.Etc, env.System.UID)
 	if err == nil {
 		err = checkAccount(a, user)
 	}
-	return refuse(err)
+	if err != nil {
+		return accounts.User{}, refuse(err)
+	}
+	u, _ := a.User(user)
+	return u, nil
 }
 
 // OpenList opens the site list in the trusted config folder. With create, a
@@ -225,6 +244,7 @@ func LockDomain(sys System, domain string) (list *sites.List, user string, s sit
 //
 // D-35: php-pool-write holds the lock from this check until its change is
 // done. Every list file is read, as for a domain (D-21).
+// D-39: so do supervisor-write and supervisor-remove.
 func LockUser(sys System, user string) (list *sites.List, s sites.Site, done func(), err error) {
 	notListed := userNotListed(user)
 	list, done, err = lockList(sys, notListed)

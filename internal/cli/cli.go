@@ -15,7 +15,9 @@ import (
 	"github.com/eeploi/eehelper/internal/php"
 	"github.com/eeploi/eehelper/internal/pool"
 	"github.com/eeploi/eehelper/internal/siteuser"
+	"github.com/eeploi/eehelper/internal/supervisor"
 	"github.com/eeploi/eehelper/internal/vhost"
+	"github.com/eeploi/eehelper/internal/worker"
 )
 
 // Arg is one argument a command takes.
@@ -147,6 +149,24 @@ var Commands = []Command{
 		Args:    []Arg{{"php-version", argtype.PHPVersion}},
 		Summary: "Reload PHP-FPM of that version through systemd.",
 		Run:     func(env Env, a []string) error { return php.Reload(env, a[0]) },
+	},
+	{
+		Name: "supervisor-write",
+		Args: []Arg{{"user", argtype.SiteUser}, {"name", argtype.WorkerName},
+			{"directory", argtype.Path}, {"processes", argtype.Processes}},
+		Summary: "Write a site user's worker, with the command on stdin.",
+		Run:     func(env Env, a []string) error { return worker.Write(env, a[0], a[1], a[2], a[3]) },
+	},
+	{
+		Name:    "supervisor-remove",
+		Args:    []Arg{{"user", argtype.SiteUser}, {"name", argtype.WorkerName}},
+		Summary: "Remove a site user's worker.",
+		Run:     func(env Env, a []string) error { return worker.Remove(env, a[0], a[1]) },
+	},
+	{
+		Name:    "supervisor-update",
+		Summary: "Make Supervisor read its workers again and apply the changes.",
+		Run:     func(env Env, _ []string) error { return supervisor.Update(env) },
 	},
 }
 

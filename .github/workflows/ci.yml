@@ -51,8 +51,9 @@ jobs:
           [ "$(GOTOOLCHAIN=local go env GOVERSION)" = "go${{ steps.toolchain.outputs.go }}" ]
       # The server's nginx: 1.30 from nginx.org, with its signing key
       # (8540A6F18833A80E9C1653A42FD21310B49F6B46) in .github/nginx.asc.
-      # The runner's own nginx goes first. PHP-FPM is the runner's Ubuntu's.
-      - name: Install minisign, acl, nginx and PHP-FPM
+      # The runner's own nginx goes first. PHP-FPM and Supervisor are the
+      # runner's Ubuntu's.
+      - name: Install minisign, acl, nginx, PHP-FPM and Supervisor
         run: |
           old=$( { dpkg-query -W -f '${binary:Package} ${db:Status-Status}\n' 'nginx*' 2> /dev/null || true; } | awk '$2 == "installed" {print $1}')
           [ -z "$old" ] || sudo apt-get purge -y $old
@@ -62,7 +63,7 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/nginx.sources > /dev/null
           printf 'Package: nginx\nPin: version 1.30.*\nPin-Priority: 990\n' | sudo tee /etc/apt/preferences.d/nginx.pref > /dev/null
           sudo apt-get update
-          sudo apt-get install -y minisign acl nginx php-fpm
+          sudo apt-get install -y minisign acl nginx php-fpm supervisor
           /usr/sbin/nginx -v
       - name: gofmt
         run: |
@@ -211,6 +212,87 @@ jobs:
           [ ! -e /etc/nginx/sites-available/shop.example ]
           [ -z "$(grep '^VHOST=' /etc/eehelper/sites/shop_example || true)" ]
           sudo "$bin" nginx-test
+
+      # The worker commands through sudo, as the deploy user, on that
+      # Supervisor, for the site user of the step above: the written program
+      # is the golden file, supervisor-update adds it in the background, and
+      # both processes run as the site user, in the site's folder, with their
+      # output in the site's own log.
+      - name: A worker on a real Supervisor
+        run: |
+          bin=$PWD/dist/eehelper-linux-$ARCH
+          dir=/srv/sites/shop_example/shop.example/current
+          conf=/etc/supervisor/conf.d/shop_example-queue.conf
+          log=/var/log/supervisor/sites/shop_example/shop_example-queue.log
+          # systemctl returns before supervisord has read its config. It
+          # answers only once it has, so the new worker must come from
+          # supervisor-update, not from supervisord's own start.
+          sudo systemctl restart supervisor
+          for _ in $(seq 50); do [[ $(sudo supervisorctl pid || true) =~ ^[1-9][0-9]*$ ]] && break; sleep 0.2; done
+          [[ $(sudo supervisorctl pid || true) =~ ^[1-9][0-9]*$ ]]
+
+          cmd='sh -c "echo started in $PWD; exec sleep 600"'
+          sudo "$bin" supervisor-write shop_example queue "$dir" 2 <<< "$cmd"
+          grep -qxF "command=$cmd" "$conf"
+          diff <(grep -v '^command=' internal/worker/testdata/shop_example-queue.conf) <(grep -v '^command=' "$conf")
+          [ "$(stat -c '%a %U %G' /var/log/supervisor/sites/shop_example)" = "750 root shop_example" ]
+          # A % is refused: exit 64, and nothing is written.
+          code=0
+          sudo "$bin" supervisor-write shop_example other "$dir" 1 <<< 'sleep %(here)s' || code=$?
+          [ "$code" = 64 ]
+          [ ! -e /etc/supervisor/conf.d/shop_example-other.conf ]
+
+          # Not in Supervisor yet: only supervisor-update adds it.
+          [ -z "$(sudo supervisorctl status 2>&1 | grep shop_example-queue || true)" ]
+          # While an update still runs, another is refused: exit 64.
+          sudo systemd-run --unit=eehelper-supervisor-update --collect --quiet /usr/bin/sleep 60
+          code=0
+          sudo "$bin" supervisor-update || code=$?
+          [ "$code" = 64 ]
+          sudo systemctl stop eehelper-supervisor-update
+          [ -z "$(sudo supervisorctl status 2>&1 | grep shop_example-queue || true)" ]
+
+          # reread prints here. update runs in the background and adds the worker.
+          out=$(sudo "$bin" supervisor-update)
+          echo "$out"
+          grep -qx 'shop_example-queue: available' <<< "$out"
+          grep -q '^started: supervisorctl update' <<< "$out"
+          # Every user and group id is the site user's, and it is in no other group.
+          u=$(id -u shop_example)
+          g=$(id -g shop_example)
+          for n in 00 01; do
+            name=shop_example-queue:shop_example-queue_$n
+            for _ in $(seq 100); do
+              [ "$(sudo supervisorctl status "$name" | awk '{print $2}')" = RUNNING ] && break
+              sleep 0.2
+            done
+            pid=$(sudo supervisorctl pid "$name" || true)
+            [[ $pid =~ ^[1-9][0-9]*$ ]] \
+              || { sudo supervisorctl status || true; sudo tail -n 20 /var/log/supervisor/supervisord.log; exit 1; }
+            [ "$(awk '/^Uid:/ {print $2, $3, $4, $5}' "/proc/$pid/status")" = "$u $u $u $u" ]
+            [ "$(awk '/^Gid:/ {print $2, $3, $4, $5}' "/proc/$pid/status")" = "$g $g $g $g" ]
+            [ "$(awk '/^Groups:/ {$1 = ""; print substr($0, 2)}' "/proc/$pid/status")" = "$g" ]
+            [ "$(sudo readlink "/proc/$pid/cwd")" = "$dir" ]
+          done
+          # The site user reads its log, but can't add to its folder.
+          sudo "$bin" run-as shop_example <<< "grep -qx 'started in $dir' $log"
+          code=0
+          sudo "$bin" run-as shop_example <<< "ln -s /etc/shadow ${log%/*}/x.log" 2> /dev/null || code=$?
+          [ "$code" = 1 ]
+
+          sudo "$bin" supervisor-remove shop_example queue
+          [ ! -e "$conf" ]
+          # The first update has ended, and its unit is gone: it doesn't block this one.
+          for _ in $(seq 50); do sudo systemctl is-active --quiet eehelper-supervisor-update || break; sleep 0.2; done
+          sudo "$bin" supervisor-update
+          for _ in $(seq 100); do [ -z "$(pgrep -u shop_example -x sleep || true)" ] && break; sleep 0.2; done
+          [ -z "$(pgrep -u shop_example -x sleep || true)" ]
+          for _ in $(seq 50); do [ -z "$(sudo supervisorctl status 2>&1 | grep shop_example-queue || true)" ] && break; sleep 0.2; done
+          [ -z "$(sudo supervisorctl status 2>&1 | grep shop_example-queue || true)" ]
+          # update's output is in the journal.
+          grep -q 'shop_example-queue: added process group' <<< "$(sudo journalctl -u eehelper-supervisor-update --no-pager)"
+          # The log stays. Only root and the site user can reach its folder.
+          sudo test -f "$log"
 
   govulncheck:
     runs-on: ubuntu-24.04
