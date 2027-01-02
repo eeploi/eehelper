@@ -265,7 +265,8 @@ jobs:
           sudo "$bin" supervisor-update
           for _ in $(seq 50); do [ -z "$(pgrep -u shop_example -x sleep || true)" ] && break; sleep 0.2; done
           [ -z "$(pgrep -u shop_example -x sleep || true)" ]
-          [ -f "$log" ]
+          # The log stays. Only root and the site user can reach its folder.
+          sudo test -f "$log"
 
   govulncheck:
     runs-on: ubuntu-24.04

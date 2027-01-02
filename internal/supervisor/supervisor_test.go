@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eeploi/eehelper/internal/program"
 	"github.com/eeploi/eehelper/internal/program/programtest"
@@ -13,10 +14,11 @@ import (
 
 var (
 	reread = program.Program{Path: "/usr/bin/supervisorctl", Args: []string{"reread"}}
-	update = program.Program{Path: "/usr/bin/supervisorctl", Args: []string{"update"}}
+	update = program.Program{Path: "/usr/bin/supervisorctl", Args: []string{"update"}, Timeout: 65 * time.Minute}
 )
 
 // TestUpdate: reread, then update, each printing what supervisorctl printed.
+// update waits while a worker stops, so it gets an hour and five minutes.
 func TestUpdate(t *testing.T) {
 	var out strings.Builder
 	var r programtest.Runner

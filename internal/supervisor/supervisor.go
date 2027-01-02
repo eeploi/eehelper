@@ -9,6 +9,7 @@ package supervisor
 import (
 	"errors"
 	"io/fs"
+	"time"
 
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/program"
@@ -29,6 +30,13 @@ const (
 	// Sites holds a folder per site user, in LogDir.
 	Sites = "sites"
 	ctl   = "/usr/bin/supervisorctl"
+
+	// StopWait is how long Supervisor lets a worker stop before it kills
+	// it: the program's stopwaitsecs.
+	StopWait = time.Hour
+	// UpdateTimeout is the most supervisorctl update may run: one worker's
+	// whole stop, and five minutes more.
+	UpdateTimeout = StopWait + 5*time.Minute
 )
 
 // OpenConfD opens Supervisor's conf.d, held open. Dir and conf.d must be
@@ -58,11 +66,11 @@ func openConfD(sys cmdenv.System) (*trust.Dir, error) {
 // failed. The error is supervisorctl's.
 //
 // D-42: supervisorctl reread, then supervisorctl update, through the runner.
+// update waits while a changed or removed worker stops, so it gets
+// UpdateTimeout.
 func Update(env Env) error {
-	for _, step := range []string{"reread", "update"} {
-		if err := program.RunAndPrint(env.Stdout, env.Programs, program.Program{Path: ctl, Args: []string{step}}); err != nil {
-			return err
-		}
+	if err := program.RunAndPrint(env.Stdout, env.Programs, program.Program{Path: ctl, Args: []string{"reread"}}); err != nil {
+		return err
 	}
-	return nil
+	return program.RunAndPrint(env.Stdout, env.Programs, program.Program{Path: ctl, Args: []string{"update"}, Timeout: UpdateTimeout})
 }
