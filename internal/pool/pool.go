@@ -46,7 +46,7 @@ func Write(env Env, v, user string) error {
 	if s.PHP != "" && s.PHP != v {
 		return refusal.New("site user %s has its pool in PHP %s: one pool per site", user, s.PHP)
 	}
-	dir, err := php.OpenPool(env, v)
+	dir, err := php.OpenPool(env.System, v)
 	if err != nil {
 		return err
 	}

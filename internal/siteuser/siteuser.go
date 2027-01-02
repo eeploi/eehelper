@@ -148,13 +148,10 @@ func siteUser(env Env, user string) (sites.Site, error) {
 	if _, err := checkName(env, user); err != nil {
 		return sites.Site{}, refuse(err)
 	}
-	notListed := refusal.New("%s is not a site user: not in the site list", user)
-	list, err := OpenList(sys, false)
-	if errors.Is(err, fs.ErrNotExist) {
-		return sites.Site{}, notListed
-	}
+	notListed := userNotListed(user)
+	list, err := openList(sys, notListed)
 	if err != nil {
-		return sites.Site{}, refusal.New("site list: %v", err)
+		return sites.Site{}, err
 	}
 	defer list.Close()
 	s, err := list.Read(user)
@@ -229,7 +226,7 @@ func LockDomain(sys System, domain string) (list *sites.List, user string, s sit
 // D-35: php-pool-write holds the lock from this check until its change is
 // done. Every list file is read, as for a domain (D-21).
 func LockUser(sys System, user string) (list *sites.List, s sites.Site, done func(), err error) {
-	notListed := refusal.New("%s is not a site user: not in the site list", user)
+	notListed := userNotListed(user)
 	list, done, err = lockList(sys, notListed)
 	if err != nil {
 		return nil, s, nil, err
@@ -247,15 +244,29 @@ func LockUser(sys System, user string) (list *sites.List, s sites.Site, done fun
 	return list, s, done, nil
 }
 
-// lockList opens the site list and waits for its lock. A list folder that
-// isn't there gives notListed.
-func lockList(sys System, notListed error) (list *sites.List, done func(), err error) {
-	list, err = OpenList(sys, false)
+// userNotListed refuses user, a name not in the site list.
+func userNotListed(user string) error {
+	return refusal.New("%s is not a site user: not in the site list", user)
+}
+
+// openList opens the site list. A list folder that isn't there gives
+// notListed; any other error is a refusal.
+func openList(sys System, notListed error) (*sites.List, error) {
+	list, err := OpenList(sys, false)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, notListed
+		return nil, notListed
 	}
 	if err != nil {
-		return nil, nil, refusal.New("site list: %v", err)
+		return nil, refusal.New("site list: %v", err)
+	}
+	return list, nil
+}
+
+// lockList opens the site list as openList does, and waits for its lock.
+func lockList(sys System, notListed error) (list *sites.List, done func(), err error) {
+	list, err = openList(sys, notListed)
+	if err != nil {
+		return nil, nil, err
 	}
 	unlock, err := list.Lock()
 	if err != nil {

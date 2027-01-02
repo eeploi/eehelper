@@ -12,7 +12,6 @@ import (
 	"github.com/eeploi/eehelper/internal/accounts"
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
-	"github.com/eeploi/eehelper/internal/php"
 	"github.com/eeploi/eehelper/internal/program"
 	"github.com/eeploi/eehelper/internal/program/programtest"
 	"github.com/eeploi/eehelper/internal/refusal"
@@ -371,7 +370,7 @@ func TestReloadFails(t *testing.T) {
 
 // TestSocketIsTheVHosts: the pool listens on the socket the vhost names.
 func TestSocketIsTheVHosts(t *testing.T) {
-	sock := php.Socket("8.4", "shop_example")
+	const sock = "/run/php/php8.4-fpm-shop_example.sock"
 	if !strings.Contains(golden(t), "\nlisten = "+sock+"\n") {
 		t.Fatalf("the pool doesn't listen on %s", sock)
 	}

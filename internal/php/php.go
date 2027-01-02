@@ -35,9 +35,6 @@ func PoolName(user string) string { return user + ".conf" }
 // PoolFile is the pool of the site user user, for PHP version v.
 func PoolFile(v, user string) string { return Dir + "/" + v + "/fpm/pool.d/" + PoolName(user) }
 
-// Socket is where that pool listens: the socket the vhost names (D-27).
-func Socket(v, user string) string { return "/run/php/php" + v + "-fpm-" + user + ".sock" }
-
 // TestConfig is PHP-FPM's own config test, for version v.
 func TestConfig(v string) program.Program {
 	return program.Program{Path: Sbin + "/php-fpm" + v, Args: []string{"-t"}}
@@ -53,8 +50,8 @@ func ReloadFPM(v string) program.Program {
 //
 // D-35: /etc/php, the version's folder, fpm and pool.d are trusted folders
 // (D-13), and php-fpm<version> is there.
-func OpenPool(env Env, v string) (*trust.Dir, error) {
-	dir, err := openPool(env.System, v)
+func OpenPool(sys cmdenv.System, v string) (*trust.Dir, error) {
+	dir, err := openPool(sys, v)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, refusal.New("PHP-FPM %s is not installed: no %s/%s/fpm/pool.d or %s", v, Dir, v, TestConfig(v).Path)
@@ -65,6 +62,12 @@ func OpenPool(env Env, v string) (*trust.Dir, error) {
 }
 
 func openPool(sys cmdenv.System, v string) (*trust.Dir, error) {
+	fpm := filepath.Join(sys.Sbin, "php-fpm"+v)
+	if fi, err := os.Stat(fpm); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", fpm)
+	}
 	dir, err := trust.Open(sys.PHP, sys.UID)
 	if err != nil {
 		return nil, err
@@ -77,15 +80,6 @@ func openPool(sys cmdenv.System, v string) (*trust.Dir, error) {
 		}
 		dir = sub
 	}
-	fpm := filepath.Join(sys.Sbin, "php-fpm"+v)
-	fi, err := os.Stat(fpm)
-	if err == nil && !fi.Mode().IsRegular() {
-		err = fmt.Errorf("%s: not a regular file", fpm)
-	}
-	if err != nil {
-		dir.Close()
-		return nil, err
-	}
 	return dir, nil
 }
 
@@ -95,7 +89,7 @@ func openPool(sys cmdenv.System, v string) (*trust.Dir, error) {
 // D-38: php-fpm-reload runs systemctl reload php<version>-fpm, only for a
 // version that is installed.
 func Reload(env Env, v string) error {
-	dir, err := OpenPool(env, v)
+	dir, err := OpenPool(env.System, v)
 	if err != nil {
 		return err
 	}

@@ -116,7 +116,7 @@ func TestNotInstalled(t *testing.T) {
 		sys := newSystem(t)
 		c.setup(t, sys)
 		env := Env{Stdout: &strings.Builder{}, Programs: &programtest.Runner{}, System: sys}
-		if dir, err := OpenPool(env, c.version); !refusal.Is(err) {
+		if dir, err := OpenPool(sys, c.version); !refusal.Is(err) {
 			if dir != nil {
 				dir.Close()
 			}
