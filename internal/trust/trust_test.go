@@ -197,6 +197,23 @@ func TestFileTooLarge(t *testing.T) {
 	}
 }
 
+// TestReadPrivate: only mode 600 reads; readable by group or others, or
+// with more bits, is refused.
+func TestReadPrivate(t *testing.T) {
+	dir := folder(t)
+	d := open(t, dir)
+	f := filepath.Join(dir, "f")
+	for mode, ok := range map[fs.FileMode]bool{0o600: true, 0o400: false, 0o640: false, 0o604: false, 0o644: false, 0o700: false} {
+		if err := os.Chmod(f, mode); err != nil {
+			t.Fatal(err)
+		}
+		data, err := d.ReadPrivate("f", 100)
+		if ok != (err == nil) || ok && string(data) != "content\n" {
+			t.Errorf("mode %#o: %q, %v", mode, data, err)
+		}
+	}
+}
+
 func TestCheckOwner(t *testing.T) {
 	dir := folder(t)
 	for _, c := range []struct {

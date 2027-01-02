@@ -11,6 +11,8 @@ const (
 	// Available holds the vhosts, and Enabled the links nginx reads, in Dir.
 	Available = "sites-available"
 	Enabled   = "sites-enabled"
+	// SSL holds the sites' certificates and keys, in Dir.
+	SSL = "ssl"
 	// LogDir is where nginx writes its logs, as root.
 	LogDir = "/var/log/nginx"
 )

@@ -136,8 +136,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-15: Files are written whole
 
 - **Kind:** decision
-- **Decided:** 2027-01-01, PR #2; links in PR #6
-- **What:** one function writes a file in a trusted folder (D-13), through `os.Root`. It writes a temp file in the same folder, sets the mode, gives it to the effective user and syncs it. Then it renames it over the target. A target that is there must be a regular file: a link, a folder or anything else is refused. A mode above 755 is refused. After a failure no temp file stays. A link is made the same way: under a temp name, then renamed over the target, which must be a link or missing.
+- **Decided:** 2027-01-01, PR #2; links in PR #6; private files in PR #7
+- **What:** one function writes a file in a trusted folder (D-13), through `os.Root`. It writes a temp file in the same folder, sets the mode, gives it to the effective user and syncs it. The temp file is 600 before the data goes in, so a private file is private from its first byte. Then it renames it over the target. A target that is there must be a regular file: a link, a folder or anything else is refused. A mode above 755 is refused. After a failure no temp file stays. A link is made the same way: under a temp name, then renamed over the target, which must be a link or missing.
 - **Why:** a reader sees the old file or the new one, never half of one. A link can't send root's write somewhere else.
 - **Accepted:** a crash between the create and the rename can leave a temp file, `.<name>.tmp-<random>`.
 - **Where:** `internal/trust/trust.go`
@@ -231,11 +231,11 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 ## D-26: Where a vhost lives
 
 - **Kind:** decision
-- **Decided:** 2027-01-02, PR #6. From the bash helper's vhost commands.
+- **Decided:** 2027-01-02, PR #6. From the bash helper's vhost commands. Its Accepted line in PR #7, with the certificate commands.
 - **What:** a site's vhost is always `/etc/nginx/sites-available/<domain>`. The link `/etc/nginx/sites-enabled/<domain>` points to it, by its absolute path. `/etc/nginx` and both folders must be trusted folders (D-13), and every file goes through `internal/trust`. A `sites-enabled` entry for the domain that isn't that link is refused: a regular file, a folder or a link to anywhere else. Every vhost command takes only a domain on the site list (D-21). It holds the list's lock from that check until its change is done. None of them tests or reloads nginx: the app calls `nginx-test` and `nginx-reload` after them (D-20).
 - **Why:** eehelper writes only its own vhost, from its own text (D-27), so it needs no nginx parser. The bash helper's checks of a vhost someone else wrote (its D-6, D-8 and D-9) don't return. The lock keeps `vhost-enable` from linking a vhost that `vhost-remove` takes away at the same time.
-- **Accepted:** the vhost names the certificate and key in `/etc/nginx/ssl`, and `fastcgi_params` in `/etc/nginx`. The vhost commands don't check them. The certificate commands check their folder.
-- **Where:** `internal/vhost/vhost.go`
+- **Accepted:** the vhost names `fastcgi_params` in `/etc/nginx`, and the vhost commands don't check it. The certificate and key it names are the certificate commands' (D-31).
+- **Where:** `internal/vhost/vhost.go`, `internal/siteuser/siteuser.go`
 
 ## D-27: vhost-write writes its own text
 
@@ -269,3 +269,36 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** `vhost-enable <domain>` refuses when the site list has no `VHOST` for the domain, or the vhost file isn't there, or isn't a trusted file (D-13). So it links only a vhost `vhost-write` wrote. It makes the link under a temp name and renames it into place (D-15); a link that is there changes nothing. `vhost-disable <domain>` takes away only the link; without one it changes nothing. `vhost-remove <domain>` runs every check first. Then it takes away the link, then the file, then `VHOST` from the site list.
 - **Why:** nginx never reads a link that is half there. A refused call changes nothing.
 - **Where:** `internal/vhost/vhost.go`
+
+## D-31: Where a certificate lives
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #7. From the bash helper's certificate commands.
+- **What:** a site's key is `/etc/nginx/ssl/<domain>.key` and its certificate `/etc/nginx/ssl/<domain>.crt`, the two files its vhost names (D-27). `/etc/nginx` and `/etc/nginx/ssl` must be trusted folders (D-13). `ssl-csr` makes `/etc/nginx/ssl` when it is missing, mode 755. Every file goes through `internal/trust`. Every certificate command takes only a domain on the site list (D-21), and holds the list's lock from that check until its change is done (D-26). None of them tests or reloads nginx: the app calls `vhost-enable`, `nginx-test` and `nginx-reload` after `ssl-write`.
+- **Why:** nginx's root process reads both files, so only root may change them or their folder. eehelper makes each site's key itself. The bash helper's name prefix for certificates and its `vhost-set-cert` were for certificates made elsewhere, so they don't return.
+- **Where:** `internal/cert/cert.go`
+
+## D-32: ssl-csr makes the key in Go, once
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #7. From the bash helper's `ssl-csr`.
+- **What:** `ssl-csr <domain>` makes the domain's key when there is none: ECDSA P-256, as PKCS#8 PEM, written whole (D-15), mode 600. The temp file is 600 before the key goes in. A key that is there is kept. It must be a trusted file (D-13), mode 600, holding one P-256 key exactly as `ssl-csr` writes it; anything else is refused. Then it prints a certificate request for that key, with the subject `CN=<domain>`, as one PEM block on stdout, and nothing else. The key and the request are made with Go's `crypto/ecdsa` and `crypto/x509`, not with `openssl`.
+- **Why:** the app sends the request to its certificate authority and gets the certificate back, so the key never leaves the server. No one but root can read it, at any moment. A second call gives a request for the same key. Go makes the key inside eehelper: one program less that runs as root, and no output to read.
+- **Where:** `internal/cert/cert.go`
+
+## D-33: ssl-write takes one certificate, for that key and that domain
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #7. From the bash helper's `ssl-write`.
+- **What:** `ssl-write <domain>` reads the certificate on stdin, at most 64 KiB, before it takes the lock. It must be exactly one PEM `CERTIFICATE` block, its base64 in lines of at most 76 characters, with nothing around it but line breaks. It must read as one X.509 certificate. Its public key must be the domain's key. Its names must cover the domain, as Go's `VerifyHostname` checks: a DNS name, a wildcard one too, never the subject's CN. Without a key it is refused: `ssl-csr` first. A certificate file that is there must be a regular file. The certificate is written whole (D-15), mode 644, as Go encodes it. stdin is never logged (D-16), and a refusal never prints it.
+- **Why:** nginx serves the file as the site's certificate. Only a certificate for the key on the server and for its own domain gets there: not another domain's, not a key, not a second block. Reading stdin before the lock keeps a slow caller from holding up other calls.
+- **Accepted:** the certificate's dates and issuer aren't checked, and nginx serves an expired one too. A chain of more than one certificate is refused, so a certificate authority whose certificates need a chain doesn't work yet.
+- **Where:** `internal/cert/cert.go`
+
+## D-34: ssl-remove, never while the vhost is enabled
+
+- **Kind:** decision
+- **Decided:** 2027-01-02, PR #7. From the bash helper's `ssl-remove`.
+- **What:** `ssl-remove <domain>` is refused while `sites-enabled` has the domain's link, and when its entry there is anything else (D-26). The certificate and the key must each be a regular file or missing. Every check comes first. Then it takes away the certificate, then the key. When neither is there, or `/etc/nginx/ssl` isn't, nothing changes.
+- **Why:** nginx's next test would fail on an enabled vhost without its certificate, and no site could be reloaded. A call that stops halfway leaves the key, which `ssl-csr` keeps using.
+- **Where:** `internal/cert/cert.go`

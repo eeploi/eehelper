@@ -9,6 +9,7 @@ import (
 
 	"github.com/eeploi/eehelper/internal/argtype"
 	"github.com/eeploi/eehelper/internal/buildinfo"
+	"github.com/eeploi/eehelper/internal/cert"
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
 	"github.com/eeploi/eehelper/internal/siteuser"
@@ -114,6 +115,24 @@ var Commands = []Command{
 		Args:    []Arg{{"domain", argtype.Domain}},
 		Summary: "Remove the vhost and its link.",
 		Run:     func(env Env, a []string) error { return vhost.Remove(env, a[0]) },
+	},
+	{
+		Name:    "ssl-csr",
+		Args:    []Arg{{"domain", argtype.Domain}},
+		Summary: "Make the domain's key once and print a certificate request.",
+		Run:     func(env Env, a []string) error { return cert.CSR(env, a[0]) },
+	},
+	{
+		Name:    "ssl-write",
+		Args:    []Arg{{"domain", argtype.Domain}},
+		Summary: "Write the domain's certificate, from stdin.",
+		Run:     func(env Env, a []string) error { return cert.Write(env, a[0]) },
+	},
+	{
+		Name:    "ssl-remove",
+		Args:    []Arg{{"domain", argtype.Domain}},
+		Summary: "Remove the domain's certificate and key.",
+		Run:     func(env Env, a []string) error { return cert.Remove(env, a[0]) },
 	},
 }
 
