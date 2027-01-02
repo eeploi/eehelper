@@ -215,8 +215,9 @@ jobs:
 
       # The worker commands through sudo, as the deploy user, on that
       # Supervisor, for the site user of the step above: the written program
-      # is the golden file, and both processes run as the site user, in the
-      # site's folder, with their output in the site's own log.
+      # is the golden file, supervisor-update adds it in the background, and
+      # both processes run as the site user, in the site's folder, with their
+      # output in the site's own log.
       - name: A worker on a real Supervisor
         run: |
           bin=$PWD/dist/eehelper-linux-$ARCH
@@ -241,15 +242,27 @@ jobs:
           [ "$code" = 64 ]
           [ ! -e /etc/supervisor/conf.d/shop_example-other.conf ]
 
+          # Not in Supervisor yet: only supervisor-update adds it.
+          [ -z "$(sudo supervisorctl status 2>&1 | grep shop_example-queue || true)" ]
+          # While an update still runs, another is refused: exit 64.
+          sudo systemd-run --unit=eehelper-supervisor-update --collect --quiet /usr/bin/sleep 60
+          code=0
+          sudo "$bin" supervisor-update || code=$?
+          [ "$code" = 64 ]
+          sudo systemctl stop eehelper-supervisor-update
+          [ -z "$(sudo supervisorctl status 2>&1 | grep shop_example-queue || true)" ]
+
+          # reread prints here. update runs in the background and adds the worker.
           out=$(sudo "$bin" supervisor-update)
           echo "$out"
-          grep -qx 'shop_example-queue: added process group' <<< "$out"
+          grep -qx 'shop_example-queue: available' <<< "$out"
+          grep -q '^started: supervisorctl update' <<< "$out"
           # Every user and group id is the site user's, and it is in no other group.
           u=$(id -u shop_example)
           g=$(id -g shop_example)
           for n in 00 01; do
             name=shop_example-queue:shop_example-queue_$n
-            for _ in $(seq 50); do
+            for _ in $(seq 100); do
               [ "$(sudo supervisorctl status "$name" | awk '{print $2}')" = RUNNING ] && break
               sleep 0.2
             done
@@ -269,11 +282,15 @@ jobs:
 
           sudo "$bin" supervisor-remove shop_example queue
           [ ! -e "$conf" ]
-          out=$(sudo "$bin" supervisor-update)
-          echo "$out"
-          grep -qx 'shop_example-queue: removed process group' <<< "$out"
-          for _ in $(seq 50); do [ -z "$(pgrep -u shop_example -x sleep || true)" ] && break; sleep 0.2; done
+          # The first update has ended, and its unit is gone: it doesn't block this one.
+          for _ in $(seq 50); do sudo systemctl is-active --quiet eehelper-supervisor-update || break; sleep 0.2; done
+          sudo "$bin" supervisor-update
+          for _ in $(seq 100); do [ -z "$(pgrep -u shop_example -x sleep || true)" ] && break; sleep 0.2; done
           [ -z "$(pgrep -u shop_example -x sleep || true)" ]
+          for _ in $(seq 50); do [ -z "$(sudo supervisorctl status 2>&1 | grep shop_example-queue || true)" ] && break; sleep 0.2; done
+          [ -z "$(sudo supervisorctl status 2>&1 | grep shop_example-queue || true)" ]
+          # update's output is in the journal.
+          grep -q 'shop_example-queue: added process group' <<< "$(sudo journalctl -u eehelper-supervisor-update --no-pager)"
           # The log stays. Only root and the site user can reach its folder.
           sudo test -f "$log"
 

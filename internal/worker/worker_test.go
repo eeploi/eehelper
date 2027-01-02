@@ -17,7 +17,6 @@ import (
 	"github.com/eeploi/eehelper/internal/program/programtest"
 	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/sites"
-	"github.com/eeploi/eehelper/internal/supervisor"
 )
 
 const (
@@ -232,15 +231,6 @@ func TestWrite(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(s.confD()); err != nil || len(entries) != 2 {
 		t.Fatalf("conf.d holds %v, %v", entries, err)
-	}
-}
-
-// TestStopWaitIsUpdates: the program's stopwaitsecs is the one
-// supervisor-update's time limit counts on.
-func TestStopWaitIsUpdates(t *testing.T) {
-	want := fmt.Sprintf("\nstopwaitsecs=%d\n", int(supervisor.StopWait.Seconds()))
-	if !strings.Contains(golden(t), want) {
-		t.Fatalf("the program has no %q", want)
 	}
 }
 

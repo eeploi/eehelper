@@ -8,8 +8,8 @@ package supervisor
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
-	"time"
 
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/program"
@@ -29,14 +29,12 @@ const (
 	LogDir = "/var/log/supervisor"
 	// Sites holds a folder per site user, in LogDir.
 	Sites = "sites"
-	ctl   = "/usr/bin/supervisorctl"
+	// UpdateUnit is the systemd unit supervisorctl update runs in.
+	UpdateUnit = "eehelper-supervisor-update"
 
-	// StopWait is how long Supervisor lets a worker stop before it kills
-	// it: the program's stopwaitsecs.
-	StopWait = time.Hour
-	// UpdateTimeout is the most supervisorctl update may run: one worker's
-	// whole stop, and five minutes more.
-	UpdateTimeout = StopWait + 5*time.Minute
+	ctl       = "/usr/bin/supervisorctl"
+	systemctl = "/usr/bin/systemctl"
+	run       = "/usr/bin/systemd-run"
 )
 
 // OpenConfD opens Supervisor's conf.d, held open. Dir and conf.d must be
@@ -61,16 +59,34 @@ func openConfD(sys cmdenv.System) (*trust.Dir, error) {
 	return dir.Sub(ConfD, false)
 }
 
-// Update makes Supervisor read its programs again, and start, stop or
-// restart what changed. It prints what supervisorctl printed, also when it
-// failed. The error is supervisorctl's.
+// Update makes Supervisor read its programs again, then starts the update
+// that starts, stops or restarts what changed, and returns at once. It
+// prints what reread printed, also when it failed. The error is reread's or
+// systemd-run's.
 //
-// D-42: supervisorctl reread, then supervisorctl update, through the runner.
-// update waits while a changed or removed worker stops, so it gets
-// UpdateTimeout.
+// D-42: refused while UpdateUnit is active. supervisorctl reread runs through
+// the runner. supervisorctl update runs in UpdateUnit, a transient systemd
+// service with no time limit, and its output goes to the journal.
 func Update(env Env) error {
+	if _, err := env.Programs.Run(isActive); err == nil {
+		return refusal.New("an update is still running (systemd unit %s), try again", UpdateUnit)
+	}
 	if err := program.RunAndPrint(env.Stdout, env.Programs, program.Program{Path: ctl, Args: []string{"reread"}}); err != nil {
 		return err
 	}
-	return program.RunAndPrint(env.Stdout, env.Programs, program.Program{Path: ctl, Args: []string{"update"}, Timeout: UpdateTimeout})
+	if err := program.RunAndPrint(env.Stdout, env.Programs, startUpdate); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(env.Stdout, "started: supervisorctl update, in systemd unit %s; its output goes to the journal\n", UpdateUnit)
+	return err
 }
+
+var (
+	// isActive asks systemd whether UpdateUnit still runs: exit 0 when it
+	// does.
+	isActive = program.Program{Path: systemctl, Args: []string{"is-active", "--quiet", UpdateUnit + ".service"}}
+	// startUpdate starts supervisorctl update in UpdateUnit. --collect
+	// unloads the unit when it ends, failed too, so it never blocks the next
+	// one.
+	startUpdate = program.Program{Path: run, Args: []string{"--unit=" + UpdateUnit, "--collect", "--quiet", ctl, "update"}}
+)
