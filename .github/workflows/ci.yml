@@ -144,15 +144,17 @@ jobs:
           # own egress proxy listening on 127.0.0.2:443, which keeps nginx
           # from listening on 0.0.0.0:443. Whatever listens there is stopped:
           # its systemd unit, or the process when it has none. A unit comes
-          # back in the last step.
+          # back in the next step.
           for pid in $(sudo ss -Htlnp 'sport = :443' | grep -o 'pid=[0-9]*' | cut -d = -f 2 | sort -u); do
+            # A pid is gone already when its unit stopped with an earlier one.
+            name=$(ps -o comm= -p "$pid") || continue
             unit=$(ps -o unit= -p "$pid" || true)
             if [[ $unit == *.service ]]; then
-              echo "port 443: stopping $unit (pid $pid, $(ps -o comm= -p "$pid" || true))"
+              echo "port 443: stopping $unit (pid $pid, $name)"
               sudo systemctl stop "$unit"
               echo "$unit" >> "$RUNNER_TEMP/port-443-units"
             else
-              echo "port 443: killing pid $pid, $(ps -o comm= -p "$pid" || true), which has no unit"
+              echo "port 443: killing pid $pid, $name, which has no unit"
               sudo kill "$pid"
             fi
           done
@@ -238,8 +240,25 @@ jobs:
           [ -z "$(grep '^VHOST=' /etc/eehelper/sites/shop_example || true)" ]
           sudo "$bin" nginx-test
 
+      # The runner gets back what the nginx step stopped on port 443, after
+      # nginx itself stopped. The runner is thrown away after the job, so a
+      # unit that doesn't start again is a warning, not a failure.
+      - name: Give port 443 back to the runner
+        if: always()
+        run: |
+          [ -s "$RUNNER_TEMP/port-443-units" ] || exit 0
+          sudo systemctl stop nginx || true
+          while read -r unit; do
+            if sudo systemctl start "$unit"; then
+              echo "port 443: started $unit again"
+            else
+              echo "::warning::port 443: $unit did not start again"
+              sudo systemctl status "$unit" --no-pager -n 5 || true
+            fi
+          done < "$RUNNER_TEMP/port-443-units"
+
       # The worker commands through sudo, as the deploy user, on that
-      # Supervisor, for the site user of the step above: the written program
+      # Supervisor, for the site user of the nginx step: the written program
       # is the golden file, supervisor-update adds it in the background, and
       # both processes run as the site user, in the site's folder, with their
       # output in the site's own log.
@@ -355,23 +374,6 @@ jobs:
           sudo "$bin" scheduler-remove shop_example
           [ ! -e "$file" ]
           [ -z "$(grep '^SCHEDULER=' /etc/eehelper/sites/shop_example || true)" ]
-
-      # The runner gets back what the nginx step stopped on port 443, after
-      # nginx itself stopped. The runner is thrown away after the job, so a
-      # unit that doesn't start again is a warning, not a failure.
-      - name: Give port 443 back to the runner
-        if: always()
-        run: |
-          [ -s "$RUNNER_TEMP/port-443-units" ] || exit 0
-          sudo systemctl stop nginx || true
-          while read -r unit; do
-            if sudo systemctl start "$unit"; then
-              echo "port 443: started $unit again"
-            else
-              echo "::warning::port 443: $unit did not start again"
-              sudo systemctl status "$unit" --no-pager -n 5 || true
-            fi
-          done < "$RUNNER_TEMP/port-443-units"
 
   govulncheck:
     runs-on: ubuntu-24.04
