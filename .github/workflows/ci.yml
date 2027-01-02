@@ -314,13 +314,13 @@ jobs:
           PHP
           SCRIPT
 
-          sudo "$bin" cron-write shop_example "$PHP"
+          sudo "$bin" scheduler-write shop_example "$PHP"
           sed "s/8\.4/$PHP/" internal/scheduler/testdata/site-shop_example | cmp - "$file"
           [ "$(stat -c '%a %U' "$file")" = "644 root" ]
-          grep -qx "CRON=$file" /etc/eehelper/sites/shop_example
+          grep -qx "SCHEDULER=$file" /etc/eehelper/sites/shop_example
           # A version without its CLI is refused: exit 64.
           code=0
-          sudo "$bin" cron-write shop_example 9.9 || code=$?
+          sudo "$bin" scheduler-write shop_example 9.9 || code=$?
           [ "$code" = 64 ]
           # cron reads cron.d again at the next minute, and runs the line then.
           for _ in $(seq 90); do sudo test -f "$ran" && break; sleep 1; done
@@ -328,9 +328,9 @@ jobs:
           [ "$(sudo stat -c '%U' "$ran")" = shop_example ]
           [ "$(sudo cat "$ran")" = "$(id -u shop_example) schedule:run" ]
 
-          sudo "$bin" cron-remove shop_example
+          sudo "$bin" scheduler-remove shop_example
           [ ! -e "$file" ]
-          [ -z "$(grep '^CRON=' /etc/eehelper/sites/shop_example || true)" ]
+          [ -z "$(grep '^SCHEDULER=' /etc/eehelper/sites/shop_example || true)" ]
 
   govulncheck:
     runs-on: ubuntu-24.04

@@ -248,7 +248,7 @@ func LockDomain(sys System, domain string) (list *sites.List, user string, s sit
 // D-35: php-pool-write holds the lock from this check until its change is
 // done. Every list file is read, as for a domain (D-21).
 // D-39: so do supervisor-write and supervisor-remove.
-// D-43: and cron-write and cron-remove.
+// D-43: and scheduler-write and scheduler-remove.
 func LockUser(sys System, user string) (list *sites.List, s sites.Site, done func(), err error) {
 	notListed := userNotListed(user)
 	list, done, err = lockList(sys, notListed)

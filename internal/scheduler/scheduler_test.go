@@ -25,7 +25,7 @@ const (
 		"shop_example:x:1001:1001::/srv/sites/shop_example:/usr/sbin/nologin\n" +
 		"blog_example:x:1002:1002::/srv/sites/blog_example:/usr/sbin/nologin\n"
 	group = "root:x:0:\nnginx:x:101:\ndeploy:x:1000:\nshop_example:x:1001:\nblog_example:x:1002:\n"
-	// stock is a package's own cron file, which cron-write never touches.
+	// stock is a package's own cron file, which scheduler-write never touches.
 	stock = "17 * * * * root cd / && run-parts --report /etc/cron.hourly\n"
 )
 
@@ -189,12 +189,12 @@ func snapshot(t *testing.T, s *server) string {
 }
 
 var (
-	plain    = string(sites.Site{Domain: "shop.example"}.Format("shop_example"))
-	withCron = string(sites.Site{Domain: "shop.example", Cron: true}.Format("shop_example"))
+	plain         = string(sites.Site{Domain: "shop.example"}.Format("shop_example"))
+	withScheduler = string(sites.Site{Domain: "shop.example", Scheduler: true}.Format("shop_example"))
 )
 
-// TestWrite: the exact text, against the golden file, mode 644, and CRON on
-// the list. A second call replaces the file whole. The package's file and
+// TestWrite: the exact text, against the golden file, mode 644, and
+// SCHEDULER on the list. A second call replaces the file whole. The package's file and
 // the other site stay as they were. Nothing runs.
 func TestWrite(t *testing.T) {
 	s := newServer(t)
@@ -210,11 +210,11 @@ func TestWrite(t *testing.T) {
 		if fi, err := os.Lstat(s.cronFile()); err != nil || fi.Mode() != 0o644 {
 			t.Fatalf("got %v, %v", fi, err)
 		}
-		if got := s.stdout.String(); got != "written: cron /etc/cron.d/site-shop_example for site user shop_example\n" {
+		if got := s.stdout.String(); got != "written: scheduler /etc/cron.d/site-shop_example for site user shop_example\n" {
 			t.Fatalf("printed %q", got)
 		}
 	}
-	if got := s.listed("shop_example"); got != withCron {
+	if got := s.listed("shop_example"); got != withScheduler {
 		t.Fatalf("site list:\n%s", got)
 	}
 	if got := s.listed("blog_example"); got != string(sites.Site{Domain: "blog.example"}.Format("blog_example")) {
@@ -238,7 +238,7 @@ func TestWriteKeepsTheList(t *testing.T) {
 	if err := Write(s.env(), "shop_example", "8.4"); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.listed("shop_example"); got != string(sites.Site{Domain: "shop.example", VHost: true, PHP: "8.4", Cron: true}.Format("shop_example")) {
+	if got := s.listed("shop_example"); got != string(sites.Site{Domain: "shop.example", VHost: true, PHP: "8.4", Scheduler: true}.Format("shop_example")) {
 		t.Fatalf("site list:\n%s", got)
 	}
 }
@@ -266,7 +266,7 @@ func TestWriteRefused(t *testing.T) {
 			s.write(filepath.Join(s.sys.Etc, accounts.Group), group+"sudo:x:27:shop_example\n")
 		}},
 		{"a list naming another user's cron file", "shop_example", "8.4", func(s *server) {
-			s.write(filepath.Join(s.listDir(), "shop_example"), plain+"CRON=/etc/cron.d/site-blog_example\n")
+			s.write(filepath.Join(s.listDir(), "shop_example"), plain+"SCHEDULER=/etc/cron.d/site-blog_example\n")
 		}},
 		{"a version without its CLI", "shop_example", "8.3", nil},
 		{"the CLI a link", "shop_example", "8.4", func(s *server) {
@@ -316,22 +316,24 @@ func TestWriteRefused(t *testing.T) {
 	}
 }
 
-// TestRemove: only that user's file goes, and CRON is cleared. Another
-// user's file and the package's stay. A second call changes nothing.
+// TestRemove: only that user's file goes, and SCHEDULER is cleared. Another
+// user's file, a later cron job's of the same user and the package's stay.
+// A second call changes nothing.
 func TestRemove(t *testing.T) {
 	s := newServer(t)
 	if err := Write(s.env(), "shop_example", "8.4"); err != nil {
 		t.Fatal(err)
 	}
 	s.write(filepath.Join(s.sys.CronD, "site-blog_example"), "* * * * * blog_example true\n")
+	s.write(filepath.Join(s.sys.CronD, "site-shop_example-check"), "0 * * * * shop_example true\n")
 	s.stdout.Reset()
 	if err := Remove(s.env(), "shop_example"); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.stdout.String(); got != "removed: cron /etc/cron.d/site-shop_example\n" {
+	if got := s.stdout.String(); got != "removed: scheduler /etc/cron.d/site-shop_example\n" {
 		t.Fatalf("printed %q", got)
 	}
-	if got := names(t, s.sys.CronD); !reflect.DeepEqual(got, []string{"site-blog_example", "sysstat"}) {
+	if got := names(t, s.sys.CronD); !reflect.DeepEqual(got, []string{"site-blog_example", "site-shop_example-check", "sysstat"}) {
 		t.Fatalf("cron.d holds %q", got)
 	}
 	if got := s.listed("shop_example"); got != plain {
@@ -343,7 +345,7 @@ func TestRemove(t *testing.T) {
 	if err := Remove(s.env(), "shop_example"); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.stdout.String(); got != "no cron /etc/cron.d/site-shop_example, nothing changed\n" {
+	if got := s.stdout.String(); got != "no scheduler /etc/cron.d/site-shop_example, nothing changed\n" {
 		t.Fatalf("printed %q", got)
 	}
 	if after := snapshot(t, s); after != before {
@@ -354,12 +356,14 @@ func TestRemove(t *testing.T) {
 	}
 }
 
-// TestRemoveHalfDone: a file without CRON, or CRON without a file, is put
-// right: both are gone after the call.
+// TestRemoveHalfDone: a file without SCHEDULER, or SCHEDULER without a
+// file, is put right: both are gone after the call.
 func TestRemoveHalfDone(t *testing.T) {
 	for name, setup := range map[string]func(s *server){
-		"a file without CRON": func(s *server) { s.write(s.cronFile(), golden(t)) },
-		"CRON without a file": func(s *server) { s.list("shop_example", sites.Site{Domain: "shop.example", Cron: true}) },
+		"a file without SCHEDULER": func(s *server) { s.write(s.cronFile(), golden(t)) },
+		"SCHEDULER without a file": func(s *server) {
+			s.list("shop_example", sites.Site{Domain: "shop.example", Scheduler: true})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newServer(t)
@@ -367,7 +371,7 @@ func TestRemoveHalfDone(t *testing.T) {
 			if err := Remove(s.env(), "shop_example"); err != nil {
 				t.Fatal(err)
 			}
-			if got := s.stdout.String(); got != "removed: cron /etc/cron.d/site-shop_example\n" {
+			if got := s.stdout.String(); got != "removed: scheduler /etc/cron.d/site-shop_example\n" {
 				t.Fatalf("printed %q", got)
 			}
 			if _, err := os.Lstat(s.cronFile()); !errors.Is(err, fs.ErrNotExist) {
@@ -409,7 +413,7 @@ func TestRemoveRefused(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newServer(t)
 			s.write(s.cronFile(), golden(t))
-			s.list("shop_example", sites.Site{Domain: "shop.example", Cron: true})
+			s.list("shop_example", sites.Site{Domain: "shop.example", Scheduler: true})
 			if c.setup != nil {
 				c.setup(s)
 			}

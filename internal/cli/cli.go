@@ -170,13 +170,13 @@ var Commands = []Command{
 		Run:     func(env Env, _ []string) error { return supervisor.Update(env) },
 	},
 	{
-		Name:    "cron-write",
+		Name:    "scheduler-write",
 		Args:    []Arg{{"user", argtype.SiteUser}, {"php-version", argtype.PHPVersion}},
 		Summary: "Write the site user's scheduler to cron: every minute, as that user.",
 		Run:     func(env Env, a []string) error { return scheduler.Write(env, a[0], a[1]) },
 	},
 	{
-		Name:    "cron-remove",
+		Name:    "scheduler-remove",
 		Args:    []Arg{{"user", argtype.SiteUser}},
 		Summary: "Remove the site user's scheduler from cron.",
 		Run:     func(env Env, a []string) error { return scheduler.Remove(env, a[0]) },

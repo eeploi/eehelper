@@ -30,9 +30,9 @@ func TestParse(t *testing.T) {
 	if err != nil || s != (Site{Domain: "shop.example", PHP: "8.4"}) {
 		t.Fatalf("with POOL: got %+v, %v", s, err)
 	}
-	s, err = Parse("shop_example", []byte("CRON=/etc/cron.d/site-shop_example\n"+good))
-	if err != nil || s != (Site{Domain: "shop.example", Cron: true}) {
-		t.Fatalf("with CRON: got %+v, %v", s, err)
+	s, err = Parse("shop_example", []byte("SCHEDULER=/etc/cron.d/site-shop_example\n"+good))
+	if err != nil || s != (Site{Domain: "shop.example", Scheduler: true}) {
+		t.Fatalf("with SCHEDULER: got %+v, %v", s, err)
 	}
 }
 
@@ -63,11 +63,12 @@ func TestParseRefused(t *testing.T) {
 		"a pool without .conf":   good + "POOL=/etc/php/8.4/fpm/pool.d/shop_example\n",
 		"an empty POOL":          good + "POOL=\n",
 		"POOL twice":             good + "POOL=/etc/php/8.4/fpm/pool.d/shop_example.conf\nPOOL=/etc/php/8.3/fpm/pool.d/shop_example.conf\n",
-		"another user's cron":    good + "CRON=/etc/cron.d/site-shop_other\n",
-		"a cron file elsewhere":  good + "CRON=/etc/cron.daily/site-shop_example\n",
-		"no site- prefix":        good + "CRON=/etc/cron.d/shop_example\n",
-		"an empty CRON":          good + "CRON=\n",
-		"CRON twice":             good + "CRON=/etc/cron.d/site-shop_example\nCRON=/etc/cron.d/site-shop_example\n",
+		"another user's cron":    good + "SCHEDULER=/etc/cron.d/site-shop_other\n",
+		"a cron file elsewhere":  good + "SCHEDULER=/etc/cron.daily/site-shop_example\n",
+		"no site- prefix":        good + "SCHEDULER=/etc/cron.d/shop_example\n",
+		"a later cron job":       good + "SCHEDULER=/etc/cron.d/site-shop_example-check\n",
+		"an empty SCHEDULER":     good + "SCHEDULER=\n",
+		"SCHEDULER twice":        good + "SCHEDULER=/etc/cron.d/site-shop_example\nSCHEDULER=/etc/cron.d/site-shop_example\n",
 		"empty":                  "",
 		"too large":              good + strings.Repeat("#", MaxSize),
 	} {
@@ -93,10 +94,10 @@ func TestFormatParses(t *testing.T) {
 	if got, err := Parse("shop_example", text); err != nil || got != s || !strings.HasSuffix(string(text), "\nPOOL=/etc/php/8.4/fpm/pool.d/shop_example.conf\n") {
 		t.Fatalf("with POOL: got %+v, %v from %q", got, err, text)
 	}
-	s.Cron = true
+	s.Scheduler = true
 	text = s.Format("shop_example")
-	if got, err := Parse("shop_example", text); err != nil || got != s || !strings.HasSuffix(string(text), "\nCRON=/etc/cron.d/site-shop_example\n") {
-		t.Fatalf("with CRON: got %+v, %v from %q", got, err, text)
+	if got, err := Parse("shop_example", text); err != nil || got != s || !strings.HasSuffix(string(text), "\nSCHEDULER=/etc/cron.d/site-shop_example\n") {
+		t.Fatalf("with SCHEDULER: got %+v, %v from %q", got, err, text)
 	}
 }
 

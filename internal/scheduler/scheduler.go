@@ -1,5 +1,5 @@
 // Package scheduler holds a site's scheduler under cron and its commands,
-// cron-write and cron-remove.
+// scheduler-write and scheduler-remove.
 //
 // D-43: a site's cron file is /etc/cron.d/site-<user>. Both commands take
 // only a site user on the site list, and hold the list's lock from that
@@ -23,7 +23,7 @@ type Env = cmdenv.Env
 // notes it in the site list. cron reads cron.d again by itself.
 //
 // D-44: no stdin. Every check comes first. Then the cron file, whole, 644,
-// from the one text in the code, then CRON on the list.
+// from the one text in the code, then SCHEDULER on the list.
 func Write(env Env, user, v string) error {
 	list, s, done, err := siteuser.LockUser(env.System, user)
 	if err != nil {
@@ -50,17 +50,18 @@ func Write(env Env, user, v string) error {
 	if err := dir.WriteFile(name, Text(user, v, s.Domain), 0o644); err != nil {
 		return err
 	}
-	if !s.Cron {
-		s.Cron = true
+	if !s.Scheduler {
+		s.Scheduler = true
 		if err := list.Write(user, s); err != nil {
 			return fmt.Errorf("cron file written, but the site list: %w", err)
 		}
 	}
-	_, err = fmt.Fprintf(env.Stdout, "written: cron %s for site user %s\n", cron.File(user), user)
+	_, err = fmt.Fprintf(env.Stdout, "written: scheduler %s for site user %s\n", cron.File(user), user)
 	return err
 }
 
-// Remove takes the cron file of the site user user away and clears CRON.
+// Remove takes the cron file of the site user user away and clears
+// SCHEDULER.
 // When neither is there, nothing changes.
 //
 // D-45: only site-<user>. One that is there must be a regular file.
@@ -83,8 +84,8 @@ func Remove(env Env, user string) error {
 	if err != nil {
 		return refusal.Of(err)
 	}
-	if !there && !s.Cron {
-		_, err := fmt.Fprintf(env.Stdout, "no cron %s, nothing changed\n", cron.File(user))
+	if !there && !s.Scheduler {
+		_, err := fmt.Fprintf(env.Stdout, "no scheduler %s, nothing changed\n", cron.File(user))
 		return err
 	}
 	if there {
@@ -92,12 +93,12 @@ func Remove(env Env, user string) error {
 			return err
 		}
 	}
-	if s.Cron {
-		s.Cron = false
+	if s.Scheduler {
+		s.Scheduler = false
 		if err := list.Write(user, s); err != nil {
 			return fmt.Errorf("cron file removed, but the site list: %w", err)
 		}
 	}
-	_, err = fmt.Fprintf(env.Stdout, "removed: cron %s\n", cron.File(user))
+	_, err = fmt.Fprintf(env.Stdout, "removed: scheduler %s\n", cron.File(user))
 	return err
 }
