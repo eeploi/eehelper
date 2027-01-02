@@ -11,12 +11,8 @@ import (
 	"github.com/eeploi/eehelper/internal/buildinfo"
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
-	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/siteuser"
 )
-
-// MaxArgLen caps every argument, whatever its pattern.
-const MaxArgLen = 255
 
 // Arg is one argument a command takes.
 type Arg struct {
@@ -41,7 +37,7 @@ type Env = cmdenv.Env
 // open command (D-12).
 type Gate interface {
 	// Admit checks who calls and reads the config, before the arguments are
-	// checked. Its error is a *Refusal.
+	// checked. Its error is a *refusal.Error.
 	Admit() error
 	// SetLimits gives every resource limit its fixed value, after the
 	// arguments passed. Its error is a failure, not a refusal.
@@ -56,10 +52,6 @@ type Gate interface {
 type UsageError struct{ Reason string }
 
 func (e *UsageError) Error() string { return e.Reason }
-
-// Refusal is a call refused before it changed anything: a caller or a config
-// the checks don't accept, or a command's own check.
-type Refusal = refusal.Error
 
 // D-1: a fixed list of commands. Each declares its arguments, and each argument
 // is checked against a strict pattern before the command runs.
@@ -145,7 +137,7 @@ func Run(cmds []Command, args []string, env Env, gate Gate) error {
 		return &UsageError{fmt.Sprintf("%s takes %d arguments, not %d", cmd.Name, len(cmd.Args), len(rest))}
 	}
 	for i, a := range cmd.Args {
-		if len(rest[i]) > MaxArgLen || !a.Type.Valid(rest[i]) {
+		if !a.Type.Valid(rest[i]) {
 			return &UsageError{fmt.Sprintf("%s: <%s> is not valid", cmd.Name, a.Name)}
 		}
 	}
@@ -186,6 +178,3 @@ func IsUsage(err error) bool {
 	var u *UsageError
 	return errors.As(err, &u)
 }
-
-// IsRefused reports whether err is a refusal.
-func IsRefused(err error) bool { return refusal.Is(err) }

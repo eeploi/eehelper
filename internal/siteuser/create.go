@@ -145,10 +145,5 @@ func closeHome(homes *trust.Dir, user string) error {
 		return err
 	}
 	defer home.Close()
-	f, err := home.Open(".")
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Chmod(0o750)
+	return home.Chmod(".", 0o750)
 }

@@ -10,13 +10,18 @@ type Type struct {
 	max     int
 }
 
+// MaxLen caps every argument, whatever its type.
+const MaxLen = 255
+
 // New makes a Type: a value must match expr as a whole and be at most max
 // bytes. expr must compile alone first, so a stray ")" can't close the
 // anchored group early.
+//
+// D-1: max is at most MaxLen, so no type takes a longer argument.
 func New(expr string, max int) Type {
 	regexp.MustCompile(expr)
-	if max < 1 {
-		panic("argtype: max must be at least 1")
+	if max < 1 || max > MaxLen {
+		panic("argtype: max must be 1 to 255")
 	}
 	return Type{regexp.MustCompile(`^(?:` + expr + `)$`), max}
 }

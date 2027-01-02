@@ -11,6 +11,7 @@ import (
 	"github.com/eeploi/eehelper/internal/argtype"
 	"github.com/eeploi/eehelper/internal/cli"
 	"github.com/eeploi/eehelper/internal/config"
+	"github.com/eeploi/eehelper/internal/refusal"
 )
 
 var uid = os.Geteuid()
@@ -67,7 +68,7 @@ func TestAdmit(t *testing.T) {
 func TestNotRootComesFirst(t *testing.T) {
 	g := &Gate{EUID: 1000, ConfigOwner: uid, SudoUser: "deploy", ConfigDir: filepath.Join(t.TempDir(), "none")}
 	err := g.Admit()
-	if !cli.IsRefused(err) || err.Error() != "runs only through sudo, as the deploy user" {
+	if !refusal.Is(err) || err.Error() != "runs only through sudo, as the deploy user" {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -125,7 +126,7 @@ func TestRefusals(t *testing.T) {
 				Run:     func(cli.Env, []string) error { ran = true; return nil },
 			}}
 			err := cli.Run(cmds, []string{"site-test", "shop_example"}, cli.Env{Stdout: io.Discard}, g)
-			if !cli.IsRefused(err) {
+			if !refusal.Is(err) {
 				t.Fatalf("got %v, want a refusal", err)
 			}
 			if ran || len(log) != 0 {
@@ -243,7 +244,7 @@ func TestLimitsFailure(t *testing.T) {
 			ran := false
 			cmds := []cli.Command{{Name: "server-test", Summary: "A test command.", Run: func(cli.Env, []string) error { ran = true; return nil }}}
 			err := cli.Run(cmds, []string{"server-test"}, cli.Env{Stdout: io.Discard}, g)
-			if err == nil || cli.IsRefused(err) || cli.IsUsage(err) || !strings.HasPrefix(err.Error(), "resource limits: ") {
+			if err == nil || refusal.Is(err) || cli.IsUsage(err) || !strings.HasPrefix(err.Error(), "resource limits: ") {
 				t.Fatalf("got %v, want a failure", err)
 			}
 			if ran || len(log) != 0 {

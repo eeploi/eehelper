@@ -96,17 +96,76 @@ func TestSet(t *testing.T) {
 	if !ok {
 		t.Fatalf("output %q", out)
 	}
+	values, err := Values()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for who, text := range map[string]string{"the process": self, "its program": child} {
 		got, err := parse(text)
 		if err != nil {
 			t.Fatalf("%s: %v in %q", who, err, text)
 		}
-		for i, l := range List {
+		for i, l := range values {
 			if got[i] != [2]uint64{l.Soft, l.Hard} {
 				t.Errorf("%s: %s is %d/%d, want %d/%d", who, l.Name, got[i][0], got[i][1], l.Soft, l.Hard)
 			}
 		}
 	}
+}
+
+// TestValues: nproc and sigpending get half of threads-max, never unlimited;
+// every other limit keeps List's value.
+func TestValues(t *testing.T) {
+	data, err := os.ReadFile("/proc/sys/kernel/threads-max")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, l := range values {
+		want := [2]uint64{List[i].Soft, List[i].Hard}
+		if l.Name == "nproc" || l.Name == "sigpending" {
+			want = [2]uint64{n / 2, n / 2}
+		}
+		if [2]uint64{l.Soft, l.Hard} != want || l.Soft == Kernel {
+			t.Errorf("%s: %d/%d, want %d/%d", l.Name, l.Soft, l.Hard, want[0], want[1])
+		}
+	}
+}
+
+func TestHalf(t *testing.T) {
+	if n, err := Half([]byte("126834\n")); err != nil || n != 63417 {
+		t.Fatalf("got %d, %v", n, err)
+	}
+	for _, text := range []string{"", "\n", "126834", "126834\n\n", " 126834\n", "0126834\n", "-1\n", "19\n", "0\n", "1e6\n", "18446744073709551615\n"} {
+		if n, err := Half([]byte(text)); err == nil {
+			t.Errorf("%q: took %d", text, n)
+		}
+	}
+}
+
+// FuzzHalf: no input panics. A number taken is at least 10, and twice it, or
+// twice it plus one, is the decimal number the input holds.
+func FuzzHalf(f *testing.F) {
+	f.Add([]byte("126834\n"))
+	f.Add([]byte("20\n"))
+	f.Add([]byte("19\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		n, err := Half(data)
+		if err != nil {
+			return
+		}
+		s := strings.TrimSuffix(string(data), "\n")
+		if n < 10 || (s != strconv.FormatUint(2*n, 10) && s != strconv.FormatUint(2*n+1, 10)) {
+			t.Fatalf("took %q as %d", data, n)
+		}
+	})
 }
 
 // parse reads /proc/<pid>/limits: a heading, then one line per limit in

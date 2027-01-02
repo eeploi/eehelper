@@ -35,7 +35,7 @@ type Program struct {
 	// Stdout and Stderr, when set, get the program's output straight, with
 	// no cap; Run then returns none.
 	Stdout, Stderr io.Writer
-	// Timeout is the most the program may run. Zero: the runner's.
+	// Timeout is the most the program may run. Zero: Timeout, a minute.
 	Timeout time.Duration
 	// NewSession starts the program in a session of its own, with no
 	// controlling terminal. Its process group is its own either way.
@@ -68,7 +68,6 @@ const (
 
 // Exec runs programs for real. A zero field takes its default.
 type Exec struct {
-	Timeout   time.Duration // the most a program may run
 	WaitDelay time.Duration // the most its output may stay open after it ended
 	MaxOutput int           // the most it may print, in bytes
 }
@@ -94,7 +93,7 @@ func (e Exec) Run(p Program) ([]byte, error) {
 	if (p.Stdout == nil) != (p.Stderr == nil) {
 		return nil, &Error{p.Path, "stdout and stderr: both given or neither"}
 	}
-	timeout := cmp.Or(p.Timeout, e.Timeout, Timeout)
+	timeout := cmp.Or(p.Timeout, Timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 

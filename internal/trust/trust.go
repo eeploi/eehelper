@@ -9,7 +9,6 @@ package trust
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -236,9 +235,9 @@ func flock(f *os.File) error {
 	return err
 }
 
-// Open opens the file name in d for reading, and checks it. name is one file
-// name, no path.
-func (d *Dir) Open(name string) (*os.File, error) {
+// openFile opens the file name in d for reading, and checks it. name is one
+// file name, no path.
+func (d *Dir) openFile(name string) (*os.File, error) {
 	if err := fileName(name); err != nil {
 		return nil, err
 	}
@@ -269,10 +268,21 @@ func (d *Dir) Open(name string) (*os.File, error) {
 	return f, nil
 }
 
-// ReadFile reads the file name in d, checked as Open does, and refuses one
-// larger than max bytes.
+// ReadFile reads the file name in the folder at path, both checked as Open
+// and Dir.ReadFile do.
+func ReadFile(path string, uid int, name string, max int64) ([]byte, error) {
+	d, err := Open(path, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	return d.ReadFile(name, max)
+}
+
+// ReadFile reads the file name in d, checked as openFile does, and refuses
+// one larger than max bytes.
 func (d *Dir) ReadFile(name string, max int64) ([]byte, error) {
-	f, err := d.Open(name)
+	f, err := d.openFile(name)
 	if err != nil {
 		return nil, err
 	}
@@ -304,9 +314,7 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 	if err := d.regularOrMissing(name); err != nil {
 		return err
 	}
-	var suffix [8]byte
-	rand.Read(suffix[:])
-	tmp := "." + name + ".tmp-" + hex.EncodeToString(suffix[:])
+	tmp := "." + name + ".tmp-" + rand.Text()
 	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err

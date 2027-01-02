@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/eeploi/eehelper/internal/argtype"
-	"github.com/eeploi/eehelper/internal/cli"
 	"github.com/eeploi/eehelper/internal/config"
+	"github.com/eeploi/eehelper/internal/refusal"
 )
 
 // Gate implements cli.Gate.
@@ -46,17 +46,17 @@ const throughSudo = "runs only through sudo, as the deploy user"
 // deploy user.
 func (g *Gate) Admit() error {
 	if g.EUID != 0 {
-		return &cli.Refusal{Reason: throughSudo}
+		return refusal.New(throughSudo)
 	}
 	c, err := config.Load(g.ConfigDir, g.ConfigOwner)
 	if err != nil {
-		return &cli.Refusal{Reason: err.Error()}
+		return refusal.Of(err)
 	}
 	if g.SudoUser == "" {
-		return &cli.Refusal{Reason: throughSudo + ", not as root itself"}
+		return refusal.New("%s, not as root itself", throughSudo)
 	}
 	if !argtype.UserName.Valid(g.SudoUser) || g.SudoUser != c.DeployUser {
-		return &cli.Refusal{Reason: throughSudo + " " + c.DeployUser}
+		return refusal.New("%s %s", throughSudo, c.DeployUser)
 	}
 	g.Config = c
 	return nil

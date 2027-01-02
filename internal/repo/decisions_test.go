@@ -1,5 +1,5 @@
 // Package repo tests the repository's own files: DECISIONS.md against the
-// D-n comments in the code, and CHANGELOG.md.
+// D-n comments in the code, CHANGELOG.md, and the imports.
 package repo
 
 import (

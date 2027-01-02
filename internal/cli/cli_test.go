@@ -12,6 +12,7 @@ import (
 	"github.com/eeploi/eehelper/internal/buildinfo"
 	"github.com/eeploi/eehelper/internal/program"
 	"github.com/eeploi/eehelper/internal/program/programtest"
+	"github.com/eeploi/eehelper/internal/refusal"
 )
 
 // gate stands in for the real checks: it notes what Run asks of it.
@@ -105,7 +106,7 @@ func TestOpenCommands(t *testing.T) {
 // A test list with one argument, to check how arguments are checked.
 var testCommands = []Command{{
 	Name:    "site-test",
-	Args:    []Arg{{Name: "user", Type: argtype.New(`[a-z][a-z0-9_]*`, MaxArgLen)}},
+	Args:    []Arg{{Name: "user", Type: argtype.New(`[a-z][a-z0-9_]*`, argtype.MaxLen)}},
 	Summary: "A test command.",
 	Run:     func(Env, []string) error { return nil },
 }}
@@ -123,7 +124,7 @@ func TestUsageErrors(t *testing.T) {
 		{"site-test", "abc\n"},
 		{"site-test", "abc def"},
 		{"site-test", "../abc"},
-		{"site-test", "a" + strings.Repeat("b", MaxArgLen)},
+		{"site-test", "a" + strings.Repeat("b", argtype.MaxLen)},
 	} {
 		g := &gate{}
 		err := Run(testCommands, args, Env{Stdout: io.Discard}, g)
@@ -137,7 +138,7 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestGoodArgument(t *testing.T) {
-	for _, arg := range []string{"a", "site_1", "a" + strings.Repeat("b", MaxArgLen-1)} {
+	for _, arg := range []string{"a", "site_1", "a" + strings.Repeat("b", argtype.MaxLen-1)} {
 		if err := Run(testCommands, []string{"site-test", arg}, Env{Stdout: io.Discard}, &gate{}); err != nil {
 			t.Errorf("%q: %v", arg, err)
 		}
@@ -178,7 +179,7 @@ func TestOrder(t *testing.T) {
 // TestRefusalComesFirst: a refused caller gets the refusal, whatever the
 // call, and nothing runs or is logged.
 func TestRefusalComesFirst(t *testing.T) {
-	refused := &Refusal{Reason: "refused"}
+	refused := refusal.New("refused")
 	ran := false
 	cmds := []Command{{
 		Name:    "site-test",
@@ -188,7 +189,7 @@ func TestRefusalComesFirst(t *testing.T) {
 	}}
 	for _, args := range [][]string{nil, {"unknown"}, {"site-test"}, {"site-test", "BAD"}, {"site-test", "shop_example"}} {
 		g := &gate{refuse: refused}
-		if err := Run(cmds, args, Env{Stdout: io.Discard}, g); err != refused || !IsRefused(err) || IsUsage(err) {
+		if err := Run(cmds, args, Env{Stdout: io.Discard}, g); err != refused || !refusal.Is(err) || IsUsage(err) {
 			t.Errorf("%q: got %v, want the refusal", args, err)
 		}
 		if len(g.records) != 0 || ran {
@@ -201,7 +202,7 @@ func TestRefusalComesFirst(t *testing.T) {
 // nothing, also with a wrong argument.
 func TestOpenSkipsTheGate(t *testing.T) {
 	for _, args := range [][]string{{"--help"}, {"version"}, {"--help", "x"}, {"version", "x"}} {
-		g := &gate{refuse: &Refusal{Reason: "refused"}}
+		g := &gate{refuse: refusal.New("refused")}
 		err := Run(Commands, args, Env{Stdout: io.Discard}, g)
 		if len(args) == 1 && err != nil || len(args) == 2 && !IsUsage(err) {
 			t.Errorf("%q: got %v", args, err)
@@ -226,7 +227,7 @@ func TestLimitsOnlyForARunningCommand(t *testing.T) {
 	ran := false
 	cmds := []Command{{Name: "server-test", Summary: "A test command.", Run: func(Env, []string) error { ran = true; return nil }}}
 	g := &gate{limits: failed}
-	if err := Run(cmds, []string{"server-test"}, Env{Stdout: io.Discard}, g); err != failed || IsRefused(err) || IsUsage(err) {
+	if err := Run(cmds, []string{"server-test"}, Env{Stdout: io.Discard}, g); err != failed || refusal.Is(err) || IsUsage(err) {
 		t.Fatalf("got %v, want the limits' own error", err)
 	}
 	if ran || len(g.records) != 0 {
@@ -278,19 +279,6 @@ func TestNginxFailure(t *testing.T) {
 	}
 }
 
-// TestNginxRefused: a refused caller runs no program.
-func TestNginxRefused(t *testing.T) {
-	for _, name := range []string{"nginx-test", "nginx-reload"} {
-		r := &programtest.Runner{}
-		if err := Run(Commands, []string{name}, Env{Stdout: io.Discard, Programs: r}, &gate{refuse: &Refusal{Reason: "refused"}}); !IsRefused(err) {
-			t.Errorf("%s: got %v, want the refusal", name, err)
-		}
-		if len(r.Calls) != 0 {
-			t.Errorf("%s: ran %+v", name, r.Calls)
-		}
-	}
-}
-
 // TestSiteCommandArguments: the site user commands take a site user's name,
 // and site-user-create a domain after it.
 func TestSiteCommandArguments(t *testing.T) {
@@ -312,23 +300,6 @@ func TestSiteCommandArguments(t *testing.T) {
 		}
 		if len(r.Calls) != 0 || len(g.records) != 0 {
 			t.Errorf("%q: ran %+v, logged %q", args, r.Calls, g.records)
-		}
-	}
-}
-
-// TestSiteCommandsRefused: a refused caller runs no site user command.
-func TestSiteCommandsRefused(t *testing.T) {
-	for _, args := range [][]string{
-		{"site-user-create", "shop_example", "shop.example"},
-		{"run-as", "shop_example"},
-		{"releases-own", "shop_example"},
-	} {
-		r := &programtest.Runner{}
-		if err := Run(Commands, args, Env{Stdout: io.Discard, Programs: r}, &gate{refuse: &Refusal{Reason: "refused"}}); !IsRefused(err) {
-			t.Errorf("%q: got %v, want the refusal", args, err)
-		}
-		if len(r.Calls) != 0 {
-			t.Errorf("%q: ran %+v", args, r.Calls)
 		}
 	}
 }
