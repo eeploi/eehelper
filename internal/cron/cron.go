@@ -16,13 +16,14 @@ import (
 // Dir is cron's folder of system crontabs.
 const Dir = "/etc/cron.d"
 
-// Name is the cron file's name in Dir, for the site user user. cron skips a
-// name with a dot, and a site user's name has none. The prefix keeps it
-// clear of a package's own file: some have an _ too.
-func Name(user string) string { return "site-" + user }
+// SchedulerName is the name in Dir of the scheduler's cron file, for the
+// site user user. cron skips a name with a dot, and a site user's name has
+// none. The prefix keeps it clear of a package's own file: some have an _
+// too.
+func SchedulerName(user string) string { return "site-" + user }
 
-// File is the cron file of the site user user.
-func File(user string) string { return Dir + "/" + Name(user) }
+// SchedulerFile is the scheduler's cron file of the site user user.
+func SchedulerFile(user string) string { return Dir + "/" + SchedulerName(user) }
 
 // OpenDir opens cron.d, held open. It must be a trusted folder (D-13).
 // Anything else is refused.

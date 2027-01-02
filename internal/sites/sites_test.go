@@ -63,7 +63,7 @@ func TestParseRefused(t *testing.T) {
 		"a pool without .conf":   good + "POOL=/etc/php/8.4/fpm/pool.d/shop_example\n",
 		"an empty POOL":          good + "POOL=\n",
 		"POOL twice":             good + "POOL=/etc/php/8.4/fpm/pool.d/shop_example.conf\nPOOL=/etc/php/8.3/fpm/pool.d/shop_example.conf\n",
-		"another user's cron":    good + "SCHEDULER=/etc/cron.d/site-shop_other\n",
+		"another user's file":    good + "SCHEDULER=/etc/cron.d/site-shop_other\n",
 		"a cron file elsewhere":  good + "SCHEDULER=/etc/cron.daily/site-shop_example\n",
 		"no site- prefix":        good + "SCHEDULER=/etc/cron.d/shop_example\n",
 		"a later cron job":       good + "SCHEDULER=/etc/cron.d/site-shop_example-check\n",

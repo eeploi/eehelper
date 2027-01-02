@@ -76,7 +76,7 @@ func Parse(user string, data []byte) (Site, error) {
 		case "POOL":
 			s.PHP, valid = poolVersion(user, value)
 		case "SCHEDULER":
-			valid, s.Scheduler = value == cron.File(user), true
+			valid, s.Scheduler = value == cron.SchedulerFile(user), true
 		default:
 			return Site{}, fmt.Errorf("line %d is not DOMAIN=<domain>, HOME=%s, VHOST=<file>, POOL=<file> or SCHEDULER=<file>", i+1, Home(user))
 		}
@@ -109,7 +109,7 @@ func (s Site) Format(user string) []byte {
 		text += "POOL=" + php.PoolFile(s.PHP, user) + "\n"
 	}
 	if s.Scheduler {
-		text += "SCHEDULER=" + cron.File(user) + "\n"
+		text += "SCHEDULER=" + cron.SchedulerFile(user) + "\n"
 	}
 	return []byte(text)
 }

@@ -41,7 +41,7 @@ func Write(env Env, user, v string) error {
 		return err
 	}
 	defer dir.Close()
-	name := cron.Name(user)
+	name := cron.SchedulerName(user)
 	if _, err := dir.Regular(name); err != nil {
 		return refusal.Of(err)
 	}
@@ -56,13 +56,12 @@ func Write(env Env, user, v string) error {
 			return fmt.Errorf("cron file written, but the site list: %w", err)
 		}
 	}
-	_, err = fmt.Fprintf(env.Stdout, "written: scheduler %s for site user %s\n", cron.File(user), user)
+	_, err = fmt.Fprintf(env.Stdout, "written: scheduler %s for site user %s\n", cron.SchedulerFile(user), user)
 	return err
 }
 
 // Remove takes the cron file of the site user user away and clears
-// SCHEDULER.
-// When neither is there, nothing changes.
+// SCHEDULER. When neither is there, nothing changes.
 //
 // D-45: only site-<user>. One that is there must be a regular file.
 func Remove(env Env, user string) error {
@@ -79,13 +78,13 @@ func Remove(env Env, user string) error {
 		return err
 	}
 	defer dir.Close()
-	name := cron.Name(user)
+	name := cron.SchedulerName(user)
 	there, err := dir.Regular(name)
 	if err != nil {
 		return refusal.Of(err)
 	}
 	if !there && !s.Scheduler {
-		_, err := fmt.Fprintf(env.Stdout, "no scheduler %s, nothing changed\n", cron.File(user))
+		_, err := fmt.Fprintf(env.Stdout, "no scheduler %s, nothing changed\n", cron.SchedulerFile(user))
 		return err
 	}
 	if there {
@@ -99,6 +98,6 @@ func Remove(env Env, user string) error {
 			return fmt.Errorf("cron file removed, but the site list: %w", err)
 		}
 	}
-	_, err = fmt.Fprintf(env.Stdout, "removed: scheduler %s\n", cron.File(user))
+	_, err = fmt.Fprintf(env.Stdout, "removed: scheduler %s\n", cron.SchedulerFile(user))
 	return err
 }

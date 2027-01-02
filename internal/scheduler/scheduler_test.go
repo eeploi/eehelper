@@ -194,8 +194,8 @@ var (
 )
 
 // TestWrite: the exact text, against the golden file, mode 644, and
-// SCHEDULER on the list. A second call replaces the file whole. The package's file and
-// the other site stay as they were. Nothing runs.
+// SCHEDULER on the list. A second call replaces the file whole. The
+// package's file and the other site stay as they were. Nothing runs.
 func TestWrite(t *testing.T) {
 	s := newServer(t)
 	s.write(s.cronFile(), strings.Repeat("# old\n", 1000))
