@@ -276,8 +276,8 @@ func parseKey(data []byte) (*ecdsa.PrivateKey, error) {
 
 // certPEM is the one shape ssl-write takes: one PEM certificate block, its
 // base64 in lines of at most 76 characters, with nothing around it but line
-// breaks.
-var certPEM = regexp.MustCompile(`\A[\r\n]*-----BEGIN CERTIFICATE-----\r?\n((?:[A-Za-z0-9+/=]{1,76}\r?\n)+)-----END CERTIFICATE-----[\r\n]*\z`)
+// breaks, each LF or CRLF.
+var certPEM = regexp.MustCompile(`\A(?:\r?\n)*-----BEGIN CERTIFICATE-----\r?\n((?:[A-Za-z0-9+/=]{1,76}\r?\n)+)-----END CERTIFICATE-----(?:\r?\n)*\z`)
 
 // readCert reads one certificate from r, at most MaxCert bytes.
 func readCert(r io.Reader) (*x509.Certificate, error) {

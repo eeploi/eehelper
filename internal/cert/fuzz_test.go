@@ -25,6 +25,9 @@ func FuzzReadCert(f *testing.F) {
 	for _, seed := range []string{
 		cert,
 		"\r\n" + strings.ReplaceAll(cert, "\n", "\r\n") + "\n",
+		"\r" + cert,
+		cert + "\r",
+		cert + "\r\r\n",
 		cert + cert,
 		keyPEM + cert,
 		cert + keyPEM,
