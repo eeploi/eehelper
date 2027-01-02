@@ -235,7 +235,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** a site's vhost is always `/etc/nginx/sites-available/<domain>`. The link `/etc/nginx/sites-enabled/<domain>` points to it, by its absolute path. `/etc/nginx` and both folders must be trusted folders (D-13), and every file goes through `internal/trust`. A `sites-enabled` entry for the domain that isn't that link is refused: a regular file, a folder or a link to anywhere else. Every vhost command takes only a domain on the site list (D-21). It holds the list's lock from that check until its change is done. None of them tests or reloads nginx: the app calls `nginx-test` and `nginx-reload` after them (D-20).
 - **Why:** eehelper writes only its own vhost, from its own text (D-27), so it needs no nginx parser. The bash helper's checks of a vhost someone else wrote (its D-6, D-8 and D-9) don't return. The lock keeps `vhost-enable` from linking a vhost that `vhost-remove` takes away at the same time.
 - **Accepted:** the vhost names `fastcgi_params` in `/etc/nginx`, and the vhost commands don't check it. The certificate and key it names are the certificate commands' (D-31).
-- **Where:** `internal/vhost/vhost.go`, `internal/siteuser/siteuser.go`
+- **Where:** `internal/vhost/vhost.go`, `internal/siteuser/siteuser.go`, `internal/nginx/nginx.go`
 
 ## D-27: vhost-write writes its own text
 

@@ -30,7 +30,6 @@ import (
 	"github.com/eeploi/eehelper/internal/refusal"
 	"github.com/eeploi/eehelper/internal/siteuser"
 	"github.com/eeploi/eehelper/internal/trust"
-	"github.com/eeploi/eehelper/internal/vhost"
 )
 
 // Env is what a command works with.
@@ -140,7 +139,7 @@ func Remove(env Env, domain string) error {
 		return err
 	}
 	defer done()
-	enabled, err := vhost.Enabled(env, domain)
+	enabled, err := linked(env, domain)
 	if err != nil {
 		return err
 	}
@@ -184,23 +183,41 @@ func none(env Env, domain string) error {
 	return err
 }
 
-// openSSL opens nginx's folder and its ssl folder, both trusted (D-13). With
-// create, a missing ssl folder is made, 755. Without, a missing one gives an
-// error that is fs.ErrNotExist.
+// openSSL opens nginx's ssl folder, trusted like nginx's folder (D-13). With
+// create, a missing one is made, 755. Without, a missing one gives an error
+// that is fs.ErrNotExist.
 func openSSL(env Env, create bool) (*trust.Dir, error) {
+	ssl, err := openSub(env, nginx.SSL, create)
+	if !create && errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return ssl, refusal.Of(err)
+}
+
+// linked reports whether nginx's sites-enabled has the link of domain. An
+// entry there that isn't that link is refused (D-26).
+func linked(env Env, domain string) (bool, error) {
+	enabled, err := openSub(env, nginx.Enabled, false)
+	if err != nil {
+		return false, refusal.Of(err)
+	}
+	defer enabled.Close()
+	return nginx.Linked(enabled, domain)
+}
+
+// openSub opens the folder name in nginx's folder, both trusted (D-13). Only
+// a missing name gives an error that is fs.ErrNotExist.
+func openSub(env Env, name string, create bool) (*trust.Dir, error) {
 	dir, err := trust.Open(env.System.Nginx, env.System.UID)
 	if err != nil {
 		return nil, refusal.New("nginx's folder: %v", err)
 	}
 	defer dir.Close()
-	ssl, err := dir.Sub(nginx.SSL, create)
-	if !create && errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
+	sub, err := dir.Sub(name, create)
 	if err != nil {
-		return nil, refusal.New("nginx's %s folder: %v", nginx.SSL, err)
+		return nil, fmt.Errorf("nginx's %s folder: %w", name, err)
 	}
-	return ssl, nil
+	return sub, nil
 }
 
 // readKey reads the key of domain in dir. One that isn't there gives an

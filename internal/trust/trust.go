@@ -193,7 +193,7 @@ func (d *Dir) Lock(name string) (unlock func(), err error) {
 		return nil, err
 	}
 	at := filepath.Join(d.path, name)
-	if err := d.regularOrMissing(name); err != nil {
+	if _, err := d.Regular(name); err != nil {
 		return nil, err
 	}
 	f, err := d.root.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600)
@@ -236,17 +236,17 @@ func flock(f *os.File) error {
 }
 
 // openFile opens the file name in d for reading, and checks it. name is one
-// file name, no path.
-func (d *Dir) openFile(name string) (*os.File, error) {
+// file name, no path. It also returns what it opened.
+func (d *Dir) openFile(name string) (*os.File, fs.FileInfo, error) {
 	// Lstat first: a link, a fifo or a device is refused before it is opened.
 	named, err := d.checkFile(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	at := filepath.Join(d.path, name)
 	f, err := d.root.Open(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	opened, err := f.Stat()
 	if err == nil {
@@ -257,9 +257,9 @@ func (d *Dir) openFile(name string) (*os.File, error) {
 	}
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("%s: %w", at, err)
+		return nil, nil, fmt.Errorf("%s: %w", at, err)
 	}
-	return f, nil
+	return f, opened, nil
 }
 
 // ReadFile reads the file name in the folder at path, both checked as Open
@@ -286,16 +286,12 @@ func (d *Dir) ReadPrivate(name string, max int64) ([]byte, error) {
 }
 
 func (d *Dir) readFile(name string, max int64, private bool) ([]byte, error) {
-	f, err := d.openFile(name)
+	f, fi, err := d.openFile(name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	if private {
-		fi, err := f.Stat()
-		if err != nil {
-			return nil, err
-		}
 		if fi.Mode() != 0o600 {
 			return nil, fmt.Errorf("%s: mode %s, not -rw-------", filepath.Join(d.path, name), fi.Mode())
 		}
@@ -325,7 +321,7 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 	if mode&^0o755 != 0 {
 		return fmt.Errorf("%s: mode %#o: only 755 and less", at, mode)
 	}
-	if err := d.regularOrMissing(name); err != nil {
+	if _, err := d.Regular(name); err != nil {
 		return err
 	}
 	tmp := tempName(name)
@@ -370,7 +366,7 @@ func (d *Dir) Symlink(target, name string) (err error) {
 	if err := fileName(name); err != nil {
 		return err
 	}
-	if err := d.typeOrMissing(name, fs.ModeSymlink, "a link"); err != nil {
+	if _, err := d.typeOrMissing(name, fs.ModeSymlink, "a link"); err != nil {
 		return err
 	}
 	tmp := tempName(name)
@@ -417,41 +413,29 @@ func (d *Dir) checkFile(name string) (fs.FileInfo, error) {
 }
 
 // Regular reports whether the file name is in d. One that is there but no
-// regular file, such as a link or a folder, gives an error.
+// regular file, such as a link, a folder, a fifo or a device, gives an
+// error, so a write or a lock refuses it before it is opened.
 func (d *Dir) Regular(name string) (bool, error) {
-	fi, err := d.Lstat(name)
+	if err := fileName(name); err != nil {
+		return false, err
+	}
+	return d.typeOrMissing(name, 0, "a regular file")
+}
+
+// typeOrMissing reports whether name is in d, and refuses it when it is
+// there but not of the type kind, which what names.
+func (d *Dir) typeOrMissing(name string, kind fs.FileMode, what string) (bool, error) {
+	fi, err := d.root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if !fi.Mode().IsRegular() {
-		return false, fmt.Errorf("%s: not a regular file", filepath.Join(d.path, name))
+	if fi.Mode().Type() != kind {
+		return false, fmt.Errorf("%s: not %s", filepath.Join(d.path, name), what)
 	}
 	return true, nil
-}
-
-// regularOrMissing refuses name in d when it is there but no regular file: a
-// link, a folder, a fifo or a device is refused before it is opened.
-func (d *Dir) regularOrMissing(name string) error {
-	return d.typeOrMissing(name, 0, "a regular file")
-}
-
-// typeOrMissing refuses name in d when it is there but not of the type
-// kind, which what names.
-func (d *Dir) typeOrMissing(name string, kind fs.FileMode, what string) error {
-	fi, err := d.root.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if fi.Mode().Type() != kind {
-		return fmt.Errorf("%s: not %s", filepath.Join(d.path, name), what)
-	}
-	return nil
 }
 
 // fileName refuses anything but one plain file name.

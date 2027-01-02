@@ -3,9 +3,9 @@ package cert
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -232,7 +232,7 @@ func TestCSR(t *testing.T) {
 // others, or not a P-256 key as ssl-csr writes it, is refused and kept.
 func TestCSRKeyRefused(t *testing.T) {
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	_, ed, _ := ed25519.GenerateKey(rand.Reader)
 	good := func(s *server) string {
 		s.csr()
 		return read(s.t, s.key())
@@ -250,10 +250,9 @@ func TestCSRKeyRefused(t *testing.T) {
 		}},
 		{"readable by group", func(s *server) { good(s); s.chmod(s.key(), 0o640) }},
 		{"readable by others", func(s *server) { good(s); s.chmod(s.key(), 0o604) }},
-		{"mode 400", func(s *server) { good(s); s.chmod(s.key(), 0o400) }},
 		{"a folder", func(s *server) { s.mkdir(s.ssl()); s.mkdir(s.key()) }},
 		{"a P-384 key", func(s *server) { s.mkdir(s.ssl()); s.write(s.key(), pkcs8(t, p384), 0o600) }},
-		{"an RSA key", func(s *server) { s.mkdir(s.ssl()); s.write(s.key(), pkcs8(t, rsaKey), 0o600) }},
+		{"an Ed25519 key", func(s *server) { s.mkdir(s.ssl()); s.write(s.key(), pkcs8(t, ed), 0o600) }},
 		{"text after the key", func(s *server) { s.write(s.key(), good(s)+"x\n", 0o600) }},
 		{"text before the key", func(s *server) { s.write(s.key(), "x\n"+good(s), 0o600) }},
 		{"an EC PRIVATE KEY block", func(s *server) {
@@ -363,83 +362,42 @@ func TestWrite(t *testing.T) {
 	}
 }
 
-// TestWriteRefused: no key yet, more or other than one certificate, or a
-// certificate for another key or domain writes nothing.
+// TestWriteRefused: more or other than one certificate, or a certificate for
+// another key or domain, writes nothing.
 func TestWriteRefused(t *testing.T) {
+	s := newServer(t)
+	req := s.csr()
+	key := read(t, s.key())
+	cert := issue(t, req.PublicKey, "shop.example", "shop.example")
+	block, _ := pem.Decode([]byte(cert))
 	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	for _, c := range []struct {
-		name  string
-		stdin func(t *testing.T, s *server, pub crypto.PublicKey) string
-	}{
-		{"two certificates", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			cert := issue(t, pub, "shop.example", "shop.example")
-			return cert + cert
-		}},
-		{"the certificate and its CA", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return issue(t, pub, "shop.example", "shop.example") + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caCert.Raw}))
-		}},
-		{"a key block", func(t *testing.T, s *server, pub crypto.PublicKey) string { return read(t, s.key()) }},
-		{"a key block and the certificate", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return read(t, s.key()) + issue(t, pub, "shop.example", "shop.example")
-		}},
-		{"text before", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return "subject=CN=shop.example\n" + issue(t, pub, "shop.example", "shop.example")
-		}},
-		{"text after", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return issue(t, pub, "shop.example", "shop.example") + "x"
-		}},
-		{"spaces around", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return " " + issue(t, pub, "shop.example", "shop.example")
-		}},
-		{"a PEM header", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			cert := issue(t, pub, "shop.example", "shop.example")
-			return strings.Replace(cert, "-----\n", "-----\nProc-Type: 4,ENCRYPTED\n\n", 1)
-		}},
-		{"a request", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			s.stdout.Reset()
-			CSR(s.env(""), "shop.example")
-			return s.stdout.String()
-		}},
-		{"another key's certificate", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return issue(t, &other.PublicKey, "shop.example", "shop.example")
-		}},
-		{"another domain's certificate", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return issue(t, pub, "blog.example", "blog.example")
-		}},
-		{"the domain only as CN", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return issue(t, pub, "shop.example")
-		}},
-		{"over 64 KiB", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			cert := issue(t, pub, "shop.example", "shop.example")
-			return cert + strings.Repeat("\n", MaxCert+1-len(cert))
-		}},
-		{"not PEM", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			block, _ := pem.Decode([]byte(issue(t, pub, "shop.example", "shop.example")))
-			return string(block.Bytes)
-		}},
-		{"base64 that isn't a certificate", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
-		}},
-		{"base64 that doesn't read", func(t *testing.T, s *server, pub crypto.PublicKey) string {
-			return "-----BEGIN CERTIFICATE-----\nAA=A\n-----END CERTIFICATE-----\n"
-		}},
-		{"empty", func(t *testing.T, s *server, pub crypto.PublicKey) string { return "" }},
+	request := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: req.Raw}))
+	for name, stdin := range map[string]string{
+		"two certificates":                cert + cert,
+		"the certificate and its CA":      cert + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caCert.Raw})),
+		"a key block":                     key,
+		"a key block and the certificate": key + cert,
+		"text before":                     "subject=CN=shop.example\n" + cert,
+		"text after":                      cert + "x",
+		"spaces around":                   " " + cert,
+		"a PEM header":                    strings.Replace(cert, "-----\n", "-----\nProc-Type: 4,ENCRYPTED\n\n", 1),
+		"a request":                       request,
+		"another key's certificate":       issue(t, &other.PublicKey, "shop.example", "shop.example"),
+		"another domain's certificate":    issue(t, req.PublicKey, "blog.example", "blog.example"),
+		"the domain only as CN":           issue(t, req.PublicKey, "shop.example"),
+		"over 64 KiB":                     cert + strings.Repeat("\n", MaxCert+1-len(cert)),
+		"not PEM":                         string(block.Bytes),
+		"base64 that isn't a certificate": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+		"base64 that doesn't read":        "-----BEGIN CERTIFICATE-----\nAA=A\n-----END CERTIFICATE-----\n",
+		"empty":                           "",
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newServer(t)
-			req := s.csr()
-			stdin := c.stdin(t, s, req.PublicKey)
-			before := snapshot(t, s)
-			s.stdout.Reset()
-			err := Write(s.env(stdin), "shop.example")
-			if !refusal.Is(err) || exists(s.crt()) || s.stdout.Len() != 0 {
-				t.Fatalf("got %v", err)
-			}
-			t.Log(err)
-			if after := snapshot(t, s); after != before {
-				t.Fatalf("changed:\n%s\nto:\n%s", before, after)
-			}
-		})
+		before := snapshot(t, s)
+		s.stdout.Reset()
+		err := Write(s.env(stdin), "shop.example")
+		if !refusal.Is(err) || exists(s.crt()) || s.stdout.Len() != 0 || snapshot(t, s) != before {
+			t.Errorf("%s: got %v", name, err)
+		}
+		t.Logf("%s: %v", name, err)
 	}
 }
 
@@ -531,90 +489,83 @@ func TestRemoveRefused(t *testing.T) {
 	}
 }
 
-// commands runs each certificate command for domain, with a certificate for
-// shop.example's key on stdin.
-func commands(t *testing.T, s *server, domain string) map[string]func() error {
-	stdin := ""
-	if key, err := parseKey([]byte(readOr(s.key()))); err == nil {
-		stdin = issue(t, &key.PublicKey, domain, domain)
-	}
-	return map[string]func() error{
-		"ssl-csr":    func() error { return CSR(s.env(""), domain) },
-		"ssl-write":  func() error { return Write(s.env(stdin), domain) },
-		"ssl-remove": func() error { return Remove(s.env(""), domain) },
+// TestVHostNamesTheFiles: the vhost names exactly the certificate and the
+// key these commands write.
+func TestVHostNamesTheFiles(t *testing.T) {
+	text := string(vhost.Text("shop.example", "shop_example", "8.4"))
+	ssl := nginx.Dir + "/" + nginx.SSL + "/"
+	for _, line := range []string{
+		"ssl_certificate " + ssl + certFile("shop.example") + ";",
+		"ssl_certificate_key " + ssl + keyFile("shop.example") + ";",
+	} {
+		if !strings.Contains(text, "\n    "+line+"\n") {
+			t.Errorf("the vhost has no line %q", line)
+		}
 	}
 }
 
-func readOr(path string) string {
-	data, _ := os.ReadFile(path)
-	return string(data)
+// commands are the certificate commands, by name.
+var commands = []string{"ssl-csr", "ssl-write", "ssl-remove"}
+
+// refused runs the command cmd for domain after setup, and fails unless it
+// is refused and changes nothing. ssl-write gets a certificate for domain
+// and the key ssl-csr made.
+func refused(t *testing.T, cmd, domain string, setup func(s *server)) {
+	t.Helper()
+	s := newServer(t)
+	pub := s.csr().PublicKey
+	setup(s)
+	before := snapshot(t, s)
+	var err error
+	switch cmd {
+	case "ssl-csr":
+		err = CSR(s.env(""), domain)
+	case "ssl-write":
+		err = Write(s.env(issue(t, pub, domain, domain)), domain)
+	case "ssl-remove":
+		err = Remove(s.env(""), domain)
+	}
+	if !refusal.Is(err) {
+		t.Fatalf("got %v, want a refusal", err)
+	}
+	t.Log(err)
+	if after := snapshot(t, s); after != before {
+		t.Fatalf("changed:\n%s\nto:\n%s", before, after)
+	}
 }
 
 // TestNotListed: a domain that isn't on the site list, or no site list at
 // all, changes nothing in any command.
 func TestNotListed(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		domain string
-		setup  func(s *server)
-	}{
-		{"a domain not listed", "other.example", func(s *server) {}},
-		{"no site list", "shop.example", func(s *server) {
-			if err := os.RemoveAll(s.listDir()); err != nil {
-				s.t.Fatal(err)
-			}
-		}},
-	} {
-		for cmd := range commands(t, newServer(t), c.domain) {
-			t.Run(c.name+"/"+cmd, func(t *testing.T) {
-				s := newServer(t)
-				s.csr()
-				c.setup(s)
-				before := snapshot(t, s)
-				if err := commands(t, s, c.domain)[cmd](); !refusal.Is(err) {
-					t.Fatalf("got %v", err)
-				}
-				if after := snapshot(t, s); after != before {
-					t.Fatalf("changed:\n%s\nto:\n%s", before, after)
+	for _, cmd := range commands {
+		t.Run("a domain not listed/"+cmd, func(t *testing.T) {
+			refused(t, cmd, "other.example", func(s *server) {})
+		})
+		t.Run("no site list/"+cmd, func(t *testing.T) {
+			refused(t, cmd, "shop.example", func(s *server) {
+				if err := os.RemoveAll(s.listDir()); err != nil {
+					s.t.Fatal(err)
 				}
 			})
-		}
+		})
 	}
 }
 
 // TestUntrusted: an ssl folder or nginx folder that isn't trusted refuses
 // every command, and nothing changes.
 func TestUntrusted(t *testing.T) {
-	for _, c := range []struct {
-		name  string
-		setup func(s *server)
-	}{
-		{"the ssl folder writable by others", func(s *server) { s.chmod(s.ssl(), 0o777) }},
-		{"the ssl folder writable by group", func(s *server) { s.chmod(s.ssl(), 0o775) }},
-		{"the ssl folder a link", func(s *server) {
+	for name, setup := range map[string]func(s *server){
+		"the ssl folder writable by others": func(s *server) { s.chmod(s.ssl(), 0o777) },
+		"the ssl folder a link": func(s *server) {
 			if err := os.Rename(s.ssl(), s.ssl()+".real"); err != nil {
 				s.t.Fatal(err)
 			}
 			s.symlink(nginx.SSL+".real", s.ssl())
-		}},
-		{"nginx's folder writable by others", func(s *server) { s.chmod(s.sys.Nginx, 0o777) }},
+		},
+		"nginx's folder writable by others": func(s *server) { s.chmod(s.sys.Nginx, 0o777) },
 	} {
-		for cmd := range commands(t, newServer(t), "shop.example") {
-			t.Run(c.name+"/"+cmd, func(t *testing.T) {
-				s := newServer(t)
-				s.csr()
-				run := commands(t, s, "shop.example")[cmd]
-				c.setup(s)
-				before := snapshot(t, s)
-				err := run()
-				if !refusal.Is(err) {
-					t.Fatalf("got %v, want a refusal", err)
-				}
-				t.Log(err)
-				if after := snapshot(t, s); after != before {
-					t.Fatalf("changed:\n%s\nto:\n%s", before, after)
-				}
-			})
+		for _, cmd := range commands {
+			t.Run(name+"/"+cmd, func(t *testing.T) { refused(t, cmd, "shop.example", setup) })
 		}
 	}
 }

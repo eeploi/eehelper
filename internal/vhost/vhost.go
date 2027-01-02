@@ -9,10 +9,7 @@
 package vhost
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
-	"path/filepath"
 
 	"github.com/eeploi/eehelper/internal/cmdenv"
 	"github.com/eeploi/eehelper/internal/nginx"
@@ -181,18 +178,6 @@ func Remove(env Env, domain string) error {
 	return err
 }
 
-// Enabled reports whether sites-enabled has the link of domain. The caller
-// holds the site list's lock. An entry that isn't that link is refused, as
-// in every vhost command (D-26).
-func Enabled(env Env, domain string) (bool, error) {
-	f, err := openFolders(env)
-	if err != nil {
-		return false, err
-	}
-	defer f.close()
-	return f.linked(domain)
-}
-
 // folders are nginx's two vhost folders, held open and checked (D-13).
 type folders struct {
 	available, enabled *trust.Dir
@@ -241,30 +226,9 @@ func (f *folders) close() {
 	f.enabled.Close()
 }
 
-// linked reports whether sites-enabled has the link of domain.
-//
-// D-26: an entry that is there and isn't a link to the domain's vhost file
-// is refused: a regular file, a folder or a link to anywhere else.
+// linked reports whether sites-enabled has the link of domain (D-26).
 func (f *folders) linked(domain string) (bool, error) {
-	at := filepath.Join(f.enabled.Path(), domain)
-	fi, err := f.enabled.Lstat(domain)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, refusal.Of(err)
-	}
-	if fi.Mode()&fs.ModeSymlink == 0 {
-		return false, refusal.New("%s is not a link to its vhost, refusing", at)
-	}
-	target, err := f.enabled.Readlink(domain)
-	if err != nil {
-		return false, refusal.Of(err)
-	}
-	if target != nginx.VHost(domain) {
-		return false, refusal.New("%s points to %s, not to its vhost, refusing", at, target)
-	}
-	return true, nil
+	return nginx.Linked(f.enabled, domain)
 }
 
 // written reports whether sites-available has the vhost file of domain. One
