@@ -32,7 +32,7 @@ func Create(env Env, user, domain string) error {
 	if fi, err := os.Stat(sys.Setfacl); err != nil || !fi.Mode().IsRegular() {
 		return refusal.New("no %s: the server needs the acl package", setfacl)
 	}
-	list, err := openList(sys, true)
+	list, err := OpenList(sys, true)
 	if err != nil {
 		return refusal.New("site list: %v", err)
 	}

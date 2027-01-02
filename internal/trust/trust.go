@@ -314,7 +314,7 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 	if err := d.regularOrMissing(name); err != nil {
 		return err
 	}
-	tmp := "." + name + ".tmp-" + rand.Text()
+	tmp := tempName(name)
 	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -341,6 +341,64 @@ func (d *Dir) WriteFile(name string, data []byte, mode fs.FileMode) (err error) 
 		return err
 	}
 	return d.root.Rename(tmp, name)
+}
+
+// tempName is the name a write uses before its rename to name. It starts
+// with a dot, so nginx's and the site list's * skip it.
+func tempName(name string) string { return "." + name + ".tmp-" + rand.Text() }
+
+// Symlink makes name in d a link to target, whole.
+//
+// D-15: a link under a temp name, owned by d's user, renamed over name. A
+// name that is there must be a link: a file, a folder or anything else is
+// refused.
+func (d *Dir) Symlink(target, name string) (err error) {
+	if err := fileName(name); err != nil {
+		return err
+	}
+	fi, err := d.root.Lstat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	case fi.Mode()&fs.ModeSymlink == 0:
+		return fmt.Errorf("%s: not a link", filepath.Join(d.path, name))
+	}
+	tmp := tempName(name)
+	if err := d.root.Symlink(target, tmp); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			d.root.Remove(tmp)
+		}
+	}()
+	if err = d.root.Lchown(tmp, d.uid, -1); err != nil {
+		return err
+	}
+	return d.root.Rename(tmp, name)
+}
+
+// Readlink reads the link name in d.
+func (d *Dir) Readlink(name string) (string, error) {
+	if err := fileName(name); err != nil {
+		return "", err
+	}
+	return d.root.Readlink(name)
+}
+
+// CheckFile checks the file name in d as openFile does, without opening it:
+// a regular file, no link, owned by d's user, not writable by group or
+// others.
+func (d *Dir) CheckFile(name string) error {
+	fi, err := d.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if err := closed(fi, d.uid, false); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Join(d.path, name), err)
+	}
+	return nil
 }
 
 // regularOrMissing refuses name in d when it is there but no regular file: a

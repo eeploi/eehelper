@@ -25,11 +25,12 @@ type Env struct {
 // System is where the commands find the system's files and folders. The
 // programs are still told the real paths, such as /srv/sites/<user>.
 type System struct {
-	UID     int    // who owns root's folders and files: the effective user
-	Config  string // the config folder, with the site list in it
-	Etc     string // the folder with passwd and group
-	Nginx   string // the folder with nginx.conf
-	Srv     string // the folder with the homes' folder, sites
-	ProcFS  string // the folder with protected_hardlinks
-	Setfacl string // setfacl, which must be there
+	UID       int    // who owns root's folders and files: the effective user
+	Config    string // the config folder, with the site list in it
+	Etc       string // the folder with passwd and group
+	Nginx     string // the folder with nginx.conf and the vhosts' folders
+	NginxLogs string // the folder nginx writes its logs to
+	Srv       string // the folder with the homes' folder, sites
+	ProcFS    string // the folder with protected_hardlinks
+	Setfacl   string // setfacl, which must be there
 }
